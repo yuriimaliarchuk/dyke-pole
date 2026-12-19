@@ -258,6 +258,17 @@ func _process(delta: float) -> void:
 		save_game()
 
 
+## Тестова кнопка: подія на хуторі просто зараз (якщо жодна не чекає).
+func force_event() -> void:
+	for p in popups:
+		if p["type"] == "event":
+			return
+	var ev := pick_event("khutir")
+	if not ev.is_empty():
+		popups.append({"type": "event", "event": ev["id"]})
+		popup_ready.emit()
+
+
 ## Події під час гри рахуються в РЕАЛЬНОМУ часі, тож прискорення не засипає подіями.
 ## Нова подія не з'являється, поки попередня ще чекає в черзі.
 func tick_events(real_sec: float) -> void:

@@ -179,9 +179,7 @@ func _gui_input(event: InputEvent) -> void:
 	# спершу бульбашки (вони над будівлями)
 	for id in PLOTS:
 		if (PLOTS[id] + Vector2(0, -92)).distance_to(pos) < 50 and G.buildings[id]["ready"] >= 1.0:
-			collect_fx(id, G.collect(id))
-			selected = id
-			building_tapped.emit(id)
+			collect_fx(id, G.collect(id))   # лише збір: панель знизу не відкриваємо
 			return
 	var best := ""
 	var best_d := 95.0

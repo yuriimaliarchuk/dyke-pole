@@ -149,9 +149,17 @@ func _build() -> void:
 	speed_btn = _button("×1", _cycle_speed)
 	speed_btn.position = Vector2(W - 92, 12)
 	speed_btn.size = Vector2(80, 44)
+	speed_btn.custom_minimum_size = Vector2(80, 44)
 	speed_btn.add_theme_font_size_override("font_size", 18)
 	speed_btn.tooltip_text = "Швидкість часу (для тестів)"
 	add_child(speed_btn)
+	var ev_btn := _button("Подія", func(): G.force_event())
+	ev_btn.position = Vector2(W - 92, 64)
+	ev_btn.size = Vector2(80, 44)
+	ev_btn.custom_minimum_size = Vector2(80, 44)
+	ev_btn.add_theme_font_size_override("font_size", 17)
+	ev_btn.tooltip_text = "Викликати подію зараз (для тестів)"
+	add_child(ev_btn)
 
 	# Хутір
 	view_clip = Control.new()
@@ -642,7 +650,7 @@ func _goals_sheet() -> void:
 	if G.goal_index == 0:
 		sheet_box.add_child(_label("Поки нічого.", 22, C_MUTED))
 	sheet_box.add_child(HSeparator.new())
-	sheet_box.add_child(_label("Для тестів: кнопка ×1 угорі пришвидшує час (×10, ×60, ×600).", 19, C_MUTED))
+	sheet_box.add_child(_label("Для тестів: кнопка ×1 угорі пришвидшує час (×10, ×60, ×600), а «Подія» викликає подію на хуторі просто зараз.", 19, C_MUTED))
 	sheet_box.add_child(_button("Почати гру спочатку", func():
 		show_dialog("Почати спочатку?", "Увесь поступ хутора буде втрачено.", [
 			{"text": "Так, спочатку", "cb": func():
