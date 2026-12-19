@@ -1,0 +1,1023 @@
+extends Node
+## Глобальний стан хутора (autoload "G").
+## Реальний час: виробництво, їжа, будівництво й походи йдуть, навіть коли гра закрита
+## (офлайн-прогрес до OFFLINE_CAP_H годин). Уся логіка й баланс тут; UI лише читає стан.
+
+signal changed
+signal log_added(text: String)
+signal popup_ready          # з'явилась подія чи підсумок, який треба показати
+
+# --- Баланс ---
+const START_TALERS := 60
+const START_CHERVINTSI := 20
+const START_RES := {"fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0}
+const LEVEL_MULT := [1.0, 1.3, 1.7]
+const READY_CAP_HOURS := 4.0        # скільки годин виробництва вміщає будівля, поки не зберуть
+const FOOD_PER_PERSON_H := 0.5
+const WAGE_PER_DAY := 2.0           # платня наймита
+const LAD_BASE := 60.0
+const LAD_RECOVERY_H := 0.5
+const HUNGER_LAD_H := 3.0
+const UNPAID_LAD_H := 1.0
+const EVENT_CHANCE_H := 0.08        # шанс події на хуторі щогодини
+const OFFLINE_CAP_H := 12.0
+const HIRE_COST := 20
+const KOZAK_COST := 60
+const MARKET_REFRESH_H := 6.0
+const SKIP_MIN_PER_CHERVINETS := 10.0
+const FEAST_COST_TALERS := 30
+const FEAST_COST_HONEY := 10
+const FEAST_LAD := 20.0
+const FEAST_COOLDOWN_H := 12.0
+const DONATE := {"talers": [50, 5], "powder": [5, 4], "honey": [5, 3]}   # [кількість, вплив]
+const SAVE_PATH := "user://khutir_save.json"
+
+# --- Дані ---
+var RES: Dictionary = {}
+var BUILD: Dictionary = {}
+var TRAITS: Dictionary = {}
+var NAMES: Dictionary = {}
+var PLACES: Dictionary = {}
+var RANKS: Array = []
+var EVENTS: Array = []
+var GOALS: Array = []
+
+# --- Стан ---
+var clock := 0.0                 # ігровий час, секунди
+var speed := 1.0                 # множник швидкості для тестів
+var talers := 0
+var chervintsi := 0
+var vplyv := 0
+var lad := LAD_BASE
+var res: Dictionary = {}
+var buildings: Dictionary = {}   # id -> {level, ready, build_until, build_to}
+var people: Array = []           # {id, name, traits, kind, job, away}
+var expeditions: Array = []
+var goal_index := 0
+var stats: Dictionary = {}
+var market: Dictionary = {}      # {candidates: [], refresh_at}
+var feast_ready_at := 0.0
+var events_seen: Dictionary = {}
+var popups: Array = []           # черга: {type: "event"/"summary"/"expedition_done", ...}
+var next_id := 1
+
+var _event_acc := 0.0
+var _save_acc := 0.0
+var _offline := false
+var _offline_events := 0
+
+
+func _ready() -> void:
+	randomize()
+	RES = _load_json("res://data/resources.json")
+	BUILD = _load_json("res://data/buildings.json")
+	TRAITS = _load_json("res://data/traits.json")
+	NAMES = _load_json("res://data/names.json")
+	PLACES = _load_json("res://data/places.json")
+	RANKS = _load_json("res://data/ranks.json")
+	EVENTS = _load_json("res://data/events.json")
+	GOALS = _load_json("res://data/goals.json")
+	if not load_game():
+		new_game()
+
+
+func _load_json(path: String) -> Variant:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		push_error("Не вдалося відкрити " + path)
+		return {}
+	return JSON.parse_string(f.get_as_text())
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
+		save_game()
+
+
+# ================= Нова гра, сейви =================
+
+func new_game() -> void:
+	clock = 0.0
+	talers = START_TALERS
+	chervintsi = START_CHERVINTSI
+	vplyv = 0
+	lad = LAD_BASE
+	res = {}
+	for r in RES:
+		res[r] = float(START_RES.get(r, 0))
+	buildings = {}
+	for b in BUILD:
+		buildings[b] = {"level": 0, "ready": 0.0, "build_until": 0.0, "build_to": 0}
+	buildings["hata"]["level"] = 1
+	buildings["komora"]["level"] = 1
+	people = []
+	next_id = 1
+	_add_person({"name": "Ти", "kind": "hero", "traits": ["pratsovytyi"]})
+	_add_person({"name": "Остап Щука", "kind": "kozak", "traits": ["ribalka"]})
+	_add_person({"name": "Петро Безштанько", "kind": "naimyt", "traits": ["pyiak"]})
+	expeditions = []
+	goal_index = 0
+	stats = {"collected": {}, "earned": 0, "expeditions": {"trade": 0, "war": 0}}
+	market = {"candidates": [], "refresh_at": 0.0}
+	_refresh_market()
+	feast_ready_at = 0.0
+	events_seen = {}
+	popups = []
+	popups.append({"type": "intro"})
+	changed.emit()
+	popup_ready.emit()
+
+
+func save_game() -> void:
+	var data := {
+		"version": 1, "saved_real": Time.get_unix_time_from_system(),
+		"clock": clock, "speed": speed, "talers": talers, "chervintsi": chervintsi, "vplyv": vplyv, "lad": lad,
+		"res": res, "buildings": buildings, "people": people, "expeditions": expeditions,
+		"goal_index": goal_index, "stats": stats, "market": market, "feast_ready_at": feast_ready_at,
+		"events_seen": events_seen, "next_id": next_id,
+	}
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(data))
+
+
+func load_game() -> bool:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return false
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var d = JSON.parse_string(f.get_as_text())
+	if typeof(d) != TYPE_DICTIONARY or int(d.get("version", 0)) != 1:
+		return false
+	clock = d["clock"]; speed = d.get("speed", 1.0)
+	talers = int(d["talers"]); chervintsi = int(d["chervintsi"]); vplyv = int(d["vplyv"]); lad = d["lad"]
+	res = d["res"]; buildings = d["buildings"]; people = d["people"]; expeditions = d["expeditions"]
+	goal_index = int(d["goal_index"]); stats = d["stats"]; market = d["market"]
+	feast_ready_at = d["feast_ready_at"]; events_seen = d["events_seen"]; next_id = int(d["next_id"])
+	for b in buildings:
+		buildings[b]["level"] = int(buildings[b]["level"])
+		buildings[b]["build_to"] = int(buildings[b]["build_to"])
+	popups = []
+	# Офлайн-прогрес
+	var away := Time.get_unix_time_from_system() - float(d["saved_real"])
+	if away > 60.0:
+		catch_up(minf(away, OFFLINE_CAP_H * 3600.0))
+	changed.emit()
+	return true
+
+
+func reset_save() -> void:
+	if FileAccess.file_exists(SAVE_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+	new_game()
+
+
+## Прокрутити час, поки гравця не було, і показати підсумок.
+func catch_up(seconds: float) -> void:
+	var before := {}
+	for r in res:
+		before[r] = res[r]
+	var ready_before := 0.0
+	for b in buildings:
+		ready_before += buildings[b]["ready"]
+	_offline = true
+	_offline_events = 0
+	advance(seconds)
+	_offline = false
+	var ready_after := 0.0
+	for b in buildings:
+		ready_after += buildings[b]["ready"]
+	popups.push_front({"type": "summary", "hours": seconds / 3600.0,
+		"fish_d": res["fish"] - before["fish"], "grain_d": res["grain"] - before["grain"],
+		"ready": int(ready_after - ready_before)})
+	popup_ready.emit()
+
+
+# ================= Час =================
+
+func _process(delta: float) -> void:
+	advance(delta * speed)
+	_save_acc += delta
+	if _save_acc > 15.0:
+		_save_acc = 0.0
+		save_game()
+
+
+func advance(seconds: float) -> void:
+	while seconds > 0.0:
+		var step := minf(seconds, 60.0)
+		_sim(step)
+		seconds -= step
+
+
+func _sim(sec: float) -> void:
+	clock += sec
+	var h := sec / 3600.0
+
+	# Виробництво
+	for b in buildings:
+		var bd: Dictionary = buildings[b]
+		if bd["level"] > 0 and BUILD[b].has("produces"):
+			var rate := building_rate(b)
+			bd["ready"] = minf(bd["ready"] + rate * h, ready_cap(b))
+		# Будівництво
+		if bd["build_until"] > 0.0 and clock >= bd["build_until"]:
+			bd["level"] = bd["build_to"]
+			bd["build_until"] = 0.0
+			log_msg("Збудовано: %s (рівень %d)." % [BUILD[b]["name"], bd["level"]])
+			changed.emit()
+
+	# Їжа
+	var need := home_count() * FOOD_PER_PERSON_H * h
+	var food: float = res["fish"] + res["grain"]
+	if food >= need:
+		var share_f: float = res["fish"] / maxf(food, 0.0001)
+		res["fish"] -= need * share_f
+		res["grain"] -= need * (1.0 - share_f)
+		lad = move_toward(lad, lad_target(), LAD_RECOVERY_H * h)
+	else:
+		res["fish"] = 0.0
+		res["grain"] = 0.0
+		lad -= HUNGER_LAD_H * h
+	# Платня наймитам
+	var wage := naimyt_count() * WAGE_PER_DAY / 24.0 * h
+	if wage > 0.0:
+		_wage_acc += wage
+		if _wage_acc >= 1.0:
+			var pay := int(_wage_acc)
+			if talers >= pay:
+				talers -= pay
+			else:
+				lad -= UNPAID_LAD_H * pay
+			_wage_acc -= pay
+	lad = clampf(lad, 0.0, 100.0)
+
+	# Походи
+	for e in expeditions:
+		if e["waiting"]:
+			e["end"] += sec
+			continue
+		if not e["event_done"] and clock >= e["event_at"]:
+			e["event_done"] = true
+			var ev := pick_event(e["kind"])
+			if not ev.is_empty():
+				e["waiting"] = true
+				popups.append({"type": "event", "event": ev["id"], "exp": e["id"]})
+				popup_ready.emit()
+	for e in expeditions.duplicate():
+		if not e["waiting"] and clock >= e["end"]:
+			_finish_expedition(e)
+
+	# Щогодинні речі
+	_event_acc += h
+	while _event_acc >= 1.0:
+		_event_acc -= 1.0
+		_hourly()
+
+
+var _wage_acc := 0.0
+
+
+func _hourly() -> void:
+	if lad < 20.0 and randf() < 0.05:
+		var leaver = _pick_leaver()
+		if leaver != null:
+			log_msg("[color=#e88b6c]%s покинув хутір: лад зовсім поганий.[/color]" % leaver["name"])
+			people.erase(leaver)
+			changed.emit()
+	if clock >= market["refresh_at"]:
+		_refresh_market()
+		changed.emit()
+	var chance := EVENT_CHANCE_H
+	if _offline:
+		if _offline_events >= 2:
+			chance = 0.0
+	if randf() < chance:
+		var ev := pick_event("khutir")
+		if not ev.is_empty():
+			if _offline:
+				_offline_events += 1
+			popups.append({"type": "event", "event": ev["id"]})
+			popup_ready.emit()
+
+
+func _pick_leaver() -> Variant:
+	for p in people:
+		if p["kind"] == "naimyt" and not p["away"]:
+			return p
+	for p in people:
+		if p["kind"] == "kozak" and not p["away"]:
+			return p
+	return null
+
+
+func log_msg(text: String) -> void:
+	log_added.emit(text)
+
+
+static func fmt_time(sec: float) -> String:
+	sec = maxf(0.0, sec)
+	var m := int(ceil(sec / 60.0))
+	if m < 60:
+		return "%d хв" % m
+	return "%d год %02d хв" % [m / 60, m % 60]
+
+
+# ================= Люди =================
+
+func _add_person(p: Dictionary) -> Dictionary:
+	var person := {"id": next_id, "name": p.get("name", _random_name()), "traits": p.get("traits", []),
+		"kind": p.get("kind", "naimyt"), "job": "", "away": false}
+	next_id += 1
+	people.append(person)
+	return person
+
+
+func _random_name() -> String:
+	var f: Array = NAMES["first"]
+	var l: Array = NAMES["last"]
+	return "%s %s" % [f[randi() % f.size()], l[randi() % l.size()]]
+
+
+func _random_traits(kind: String) -> Array:
+	var good := ["ribalka", "khliborob", "pasichnyk", "chaban", "koval", "pratsovytyi", "spivak", "buvalyi"]
+	var bad := ["lidachyi", "pyiak"]
+	if kind == "kozak":
+		good.append("voiak")
+		good.append("voiak")
+	var t: Array = [good[randi() % good.size()]]
+	var r := randf()
+	if r < 0.3:
+		t.append(bad[randi() % bad.size()])
+	elif r < 0.5:
+		var g2: String = good[randi() % good.size()]
+		if not g2 in t:
+			t.append(g2)
+	return t
+
+
+func make_person(kind: String) -> Dictionary:
+	return {"name": _random_name(), "kind": kind, "traits": _random_traits(kind)}
+
+
+func person_by_id(pid: int) -> Variant:
+	for p in people:
+		if int(p["id"]) == pid:
+			return p
+	return null
+
+
+func home_count() -> int:
+	var n := 0
+	for p in people:
+		if not p["away"]:
+			n += 1
+	return n
+
+
+func naimyt_count() -> int:
+	var n := 0
+	for p in people:
+		if p["kind"] == "naimyt":
+			n += 1
+	return n
+
+
+func housing() -> int:
+	var lvl: int = buildings["hata"]["level"]
+	return int(BUILD["hata"]["housing"][maxi(0, lvl - 1)])
+
+
+func free_housing() -> int:
+	return housing() - people.size()
+
+
+func trait_names(p: Dictionary) -> String:
+	var out: Array[String] = []
+	for t in p["traits"]:
+		out.append(TRAITS[t]["name"])
+	return ", ".join(out)
+
+
+func kind_name(k: String) -> String:
+	return {"hero": "господар", "kozak": "козак", "naimyt": "наймит"}.get(k, k)
+
+
+func work_mult(p: Dictionary, b: String) -> float:
+	var m := 1.0
+	for t in p["traits"]:
+		var w: Dictionary = TRAITS[t].get("work", {})
+		m *= float(w.get(b, 1.0)) * float(w.get("all", 1.0))
+	return m
+
+
+func lad_target() -> float:
+	var t := LAD_BASE
+	for p in people:
+		if "spivak" in p["traits"] and not p["away"]:
+			t += 5.0
+	return minf(t, 80.0)
+
+
+func lad_mult() -> float:
+	return 0.7 + lad / 100.0 * 0.6
+
+
+func workers(b: String) -> Array:
+	var out: Array = []
+	for p in people:
+		if p["job"] == b and not p["away"]:
+			out.append(p)
+	return out
+
+
+func slots(b: String) -> int:
+	var lvl: int = buildings[b]["level"]
+	if lvl <= 0 or not BUILD[b].has("slots"):
+		return 0
+	return int(BUILD[b]["slots"][lvl - 1])
+
+
+func assign(pid: int, b: String) -> void:
+	var p = person_by_id(pid)
+	if p == null or p["away"]:
+		return
+	if b != "" and workers(b).size() >= slots(b):
+		return
+	p["job"] = b
+	changed.emit()
+
+
+# ================= Будівлі =================
+
+func building_rate(b: String) -> float:
+	var bd: Dictionary = buildings[b]
+	if bd["level"] <= 0 or not BUILD[b].has("produces"):
+		return 0.0
+	var base: float = BUILD[b]["rate"]
+	var r := 0.0
+	for p in workers(b):
+		r += base * work_mult(p, b)
+	return r * LEVEL_MULT[bd["level"] - 1] * lad_mult()
+
+
+func ready_cap(b: String) -> float:
+	return maxf(10.0, building_rate(b) * READY_CAP_HOURS)
+
+
+func storage() -> int:
+	var lvl: int = buildings["komora"]["level"]
+	return int(BUILD["komora"]["storage"][maxi(0, lvl - 1)])
+
+
+func defense() -> float:
+	var d := 0.0
+	for p in workers("varta"):
+		var m := 1.0
+		for t in p["traits"]:
+			m *= float(TRAITS[t].get("defense", 1.0))
+		d += float(BUILD["varta"]["defense"]) * m
+	return d + minf(res["powder"], 10.0)
+
+
+func collect(b: String) -> int:
+	var bd: Dictionary = buildings[b]
+	var r: String = BUILD[b].get("produces", "")
+	if r == "":
+		return 0
+	var room := maxf(0.0, storage() - res[r])
+	var amount := floorf(minf(bd["ready"], room))
+	if amount <= 0.0:
+		return 0
+	bd["ready"] -= amount
+	res[r] += amount
+	stats["collected"][r] = stats["collected"].get(r, 0) + int(amount)
+	changed.emit()
+	return int(amount)
+
+
+func build_cost(b: String) -> int:
+	var lvl: int = buildings[b]["level"]
+	if lvl >= 3:
+		return -1
+	return int(BUILD[b]["cost"][lvl])
+
+
+func build_time(b: String) -> float:
+	var lvl: int = buildings[b]["level"]
+	return float(BUILD[b]["time_min"][mini(lvl, 2)]) * 60.0
+
+
+func build_block_reason(b: String) -> String:
+	var bd: Dictionary = buildings[b]
+	if bd["build_until"] > 0.0:
+		return "Уже будується"
+	if bd["level"] >= 3:
+		return "Найвищий рівень"
+	if bd["level"] == 0 and rank_index() < int(BUILD[b]["rank"]):
+		return "Потрібне звання: %s" % RANKS[int(BUILD[b]["rank"])]["name"]
+	if talers < build_cost(b):
+		return "Бракує талерів"
+	return ""
+
+
+func start_build(b: String) -> void:
+	if build_block_reason(b) != "":
+		return
+	var bd: Dictionary = buildings[b]
+	talers -= build_cost(b)
+	bd["build_to"] = bd["level"] + 1
+	bd["build_until"] = clock + build_time(b)
+	log_msg("Почали будувати: %s." % BUILD[b]["name"])
+	changed.emit()
+
+
+func skip_cost(b: String) -> int:
+	var rem: float = buildings[b]["build_until"] - clock
+	return maxi(1, int(ceil(rem / 60.0 / SKIP_MIN_PER_CHERVINETS)))
+
+
+func skip_build(b: String) -> void:
+	var bd: Dictionary = buildings[b]
+	if bd["build_until"] <= 0.0:
+		return
+	var c := skip_cost(b)
+	if chervintsi < c:
+		return
+	chervintsi -= c
+	bd["build_until"] = clock
+	_sim(0.001)
+	changed.emit()
+
+
+# ================= Лад, гуляння =================
+
+func feast_reason() -> String:
+	if clock < feast_ready_at:
+		return "Ще не відгуляли минуле (%s)" % fmt_time(feast_ready_at - clock)
+	if talers < FEAST_COST_TALERS or res["honey"] < FEAST_COST_HONEY:
+		return "Потрібно %d тал. і %d меду" % [FEAST_COST_TALERS, FEAST_COST_HONEY]
+	return ""
+
+
+func feast() -> void:
+	if feast_reason() != "":
+		return
+	talers -= FEAST_COST_TALERS
+	res["honey"] -= FEAST_COST_HONEY
+	lad = minf(100.0, lad + FEAST_LAD)
+	feast_ready_at = clock + FEAST_COOLDOWN_H * 3600.0
+	log_msg("Хутір гуляв до ранку. Лад піднявся.")
+	changed.emit()
+
+
+# ================= Ярмарок і Січ =================
+
+func sell_price(r: String) -> float:
+	return float(RES[r]["sell"])
+
+
+func buy_price(r: String) -> int:
+	return int(RES[r]["buy"])
+
+
+func sell(r: String, qty: int) -> void:
+	var n := mini(qty, int(res[r]))
+	if n <= 0:
+		return
+	var got := int(round(n * sell_price(r)))
+	res[r] -= n
+	talers += got
+	stats["earned"] = int(stats["earned"]) + got
+	log_msg("Продано: %s ×%d за %d тал." % [RES[r]["name"], n, got])
+	changed.emit()
+
+
+func buy(r: String, qty: int) -> void:
+	var n := 0
+	while n < qty and talers >= buy_price(r) and res[r] < storage():
+		talers -= buy_price(r)
+		res[r] += 1
+		n += 1
+	if n > 0:
+		log_msg("Куплено: %s ×%d." % [RES[r]["name"], n])
+	changed.emit()
+
+
+func _refresh_market() -> void:
+	var c: Array = []
+	for i in 3:
+		c.append(make_person("naimyt"))
+	market["candidates"] = c
+	market["refresh_at"] = clock + MARKET_REFRESH_H * 3600.0
+
+
+func reroll_market() -> void:
+	if chervintsi < 2:
+		return
+	chervintsi -= 2
+	_refresh_market()
+	changed.emit()
+
+
+func hire(i: int) -> void:
+	var c: Array = market["candidates"]
+	if i >= c.size() or talers < HIRE_COST or free_housing() <= 0:
+		return
+	talers -= HIRE_COST
+	var p := _add_person(c[i])
+	c.remove_at(i)
+	log_msg("На хутір прийшов %s." % p["name"])
+	changed.emit()
+
+
+func call_kozak() -> void:
+	if talers < KOZAK_COST or free_housing() <= 0 or rank_index() < 1:
+		return
+	talers -= KOZAK_COST
+	var p := _add_person(make_person("kozak"))
+	log_msg("Із Січі прийшов козак %s." % p["name"])
+	changed.emit()
+
+
+func donate(what: String) -> void:
+	var amount: int = DONATE[what][0]
+	var gain: int = DONATE[what][1]
+	if what == "talers":
+		if talers < amount:
+			return
+		talers -= amount
+	else:
+		if res[what] < amount:
+			return
+		res[what] -= amount
+	vplyv += gain
+	log_msg("Внесок до Коша: вплив +%d." % gain)
+	changed.emit()
+
+
+# ================= Звання =================
+
+func rank_index() -> int:
+	var idx := 0
+	for i in RANKS.size():
+		if vplyv >= int(RANKS[i]["vplyv"]):
+			idx = i
+	return idx
+
+
+func rank_name() -> String:
+	return RANKS[rank_index()]["name"]
+
+
+func next_rank() -> Variant:
+	var i := rank_index() + 1
+	return RANKS[i] if i < RANKS.size() else null
+
+
+# ================= Походи =================
+
+func free_people() -> Array:
+	var out: Array = []
+	for p in people:
+		if not p["away"]:
+			out.append(p)
+	return out
+
+
+## Хто піде в похід: спершу ті, хто без роботи, потім решта.
+func pick_party(n: int, kind: String) -> Array:
+	var cand := free_people()
+	cand.sort_custom(func(a, b):
+		var sa := _party_score(a, kind)
+		var sb := _party_score(b, kind)
+		return sa > sb)
+	return cand.slice(0, n)
+
+
+func _party_score(p: Dictionary, kind: String) -> float:
+	var s := 0.0 if p["job"] != "" else 10.0
+	if kind == "war" and "voiak" in p["traits"]:
+		s += 5.0
+	if kind == "trade" and "pyiak" in p["traits"]:
+		s += 3.0
+	if "buvalyi" in p["traits"]:
+		s += 2.0
+	return s
+
+
+func trade_cargo(n: int) -> Dictionary:
+	var cap: int = int(PLACES["crimea"]["carry"]) * n
+	var cargo := {}
+	for r in ["honey", "wool"]:
+		var take := mini(int(res[r]), cap)
+		if take > 0:
+			cargo[r] = take
+			cap -= take
+	return cargo
+
+
+func trade_value(cargo: Dictionary) -> int:
+	var v := 0.0
+	for r in cargo:
+		v += cargo[r] * float(RES[r]["crimea"])
+	return int(v)
+
+
+func expedition_reason(kind: String, n: int) -> String:
+	var place: Dictionary = PLACES["crimea" if kind == "trade" else "pokhid"]
+	if n < int(place["min_people"]):
+		return "Потрібно щонайменше %d людей" % int(place["min_people"])
+	if free_people().size() < n:
+		return "Стільки вільних людей немає"
+	if kind == "trade" and trade_cargo(n).is_empty():
+		return "Нема чого везти: потрібні мед або вовна"
+	if kind == "war":
+		if rank_index() < 1:
+			return "Товариство кличе лише господарів"
+		if res["powder"] < n * int(place["powder_per"]):
+			return "Потрібно пороху: %d" % (n * int(place["powder_per"]))
+	return ""
+
+
+func start_expedition(kind: String, n: int) -> void:
+	if expedition_reason(kind, n) != "":
+		return
+	var place: Dictionary = PLACES["crimea" if kind == "trade" else "pokhid"]
+	var party := pick_party(n, kind)
+	var ids: Array = []
+	for p in party:
+		p["away"] = true
+		p["job"] = ""
+		ids.append(p["id"])
+	var cargo := {}
+	if kind == "trade":
+		cargo = trade_cargo(n)
+		for r in cargo:
+			res[r] -= cargo[r]
+	else:
+		res["powder"] -= n * int(place["powder_per"])
+	var dur := float(place["hours"]) * 3600.0
+	var e := {"id": next_id, "kind": kind, "people": ids, "cargo": cargo, "start": clock, "end": clock + dur,
+		"event_at": clock + dur * randf_range(0.35, 0.7), "event_done": randf() > 0.75,
+		"waiting": false, "mult": 1.0, "deaths": 0, "events": []}
+	next_id += 1
+	expeditions.append(e)
+	log_msg("%s: вирушило %d людей." % [place["name"], n])
+	changed.emit()
+
+
+func expedition_by_id(eid: int) -> Variant:
+	for e in expeditions:
+		if int(e["id"]) == eid:
+			return e
+	return null
+
+
+func party_power(e: Dictionary) -> float:
+	var pw := 0.0
+	for pid in e["people"]:
+		var p = person_by_id(int(pid))
+		if p == null:
+			continue
+		var m := 1.0
+		for t in p["traits"]:
+			m *= float(TRAITS[t].get("war", 1.0))
+		pw += m
+	return pw
+
+
+func _finish_expedition(e: Dictionary) -> void:
+	expeditions.erase(e)
+	var lines: Array[String] = []
+	var party: Array = []
+	for pid in e["people"]:
+		var p = person_by_id(int(pid))
+		if p != null:
+			party.append(p)
+	var title := ""
+	if e["kind"] == "trade":
+		title = "Валок повернувся з Криму"
+		var bonus := 1.0
+		for p in party:
+			if "pyiak" in p["traits"]:
+				bonus = float(TRAITS["pyiak"]["trade"])
+		var got := int(trade_value(e["cargo"]) * float(e["mult"]) * bonus)
+		talers += got
+		stats["earned"] = int(stats["earned"]) + got
+		var parts: Array[String] = []
+		for r in e["cargo"]:
+			parts.append("%s ×%d" % [RES[r]["name"].to_lower(), int(e["cargo"][r])])
+		lines.append("Продали %s." % ", ".join(parts))
+		lines.append("Виторг: [b]%d талерів[/b]." % got)
+		if bonus > 1.0:
+			lines.append("Пияк у валку знав усіх корчмарів у Кафі: +20%.")
+	else:
+		title = "Загін повернувся з походу"
+		var safety := 1.0
+		for p in party:
+			if "buvalyi" in p["traits"]:
+				safety = 0.5
+		var deaths := int(e["deaths"])
+		for p in party:
+			if p["kind"] != "hero" and randf() < 0.1 * safety:
+				deaths += 1
+		deaths = mini(deaths, maxi(0, party.size() - 1))
+		var dead_names: Array[String] = []
+		var victims := party.filter(func(p): return p["kind"] != "hero")
+		victims.shuffle()
+		for i in mini(deaths, victims.size()):
+			dead_names.append(victims[i]["name"])
+			people.erase(victims[i])
+			party.erase(victims[i])
+		var got := int(60 * e["people"].size() * randf_range(0.7, 1.3) * float(e["mult"]))
+		var vp: int = 4 * e["people"].size()
+		talers += got
+		vplyv += vp
+		lines.append("Здобич: [b]%d талерів[/b], вплив +%d." % [got, vp])
+		if dead_names.is_empty():
+			lines.append("Усі повернулися живими.")
+		else:
+			lines.append("[color=#8a2f1f]Не повернулися: %s. Вічна пам'ять.[/color]" % ", ".join(dead_names))
+	for p in party:
+		p["away"] = false
+	stats["expeditions"][e["kind"]] = int(stats["expeditions"].get(e["kind"], 0)) + 1
+	log_msg(title + ".")
+	popups.append({"type": "result", "title": title, "text": "\n".join(lines)})
+	popup_ready.emit()
+	changed.emit()
+
+
+# ================= Події =================
+
+func pick_event(where: String) -> Dictionary:
+	var pool: Array = []
+	var total := 0.0
+	for ev in EVENTS:
+		if ev["where"] != where:
+			continue
+		if ev.get("once", false) and events_seen.has(ev["id"]):
+			continue
+		if ev.has("building") and buildings[ev["building"]]["level"] <= 0:
+			continue
+		pool.append(ev)
+		total += float(ev.get("weight", 1))
+	if pool.is_empty():
+		return {}
+	var r := randf() * total
+	for ev in pool:
+		r -= float(ev.get("weight", 1))
+		if r <= 0.0:
+			return ev
+	return pool.back()
+
+
+func event_by_id(id: String) -> Dictionary:
+	for ev in EVENTS:
+		if ev["id"] == id:
+			return ev
+	return {}
+
+
+func choice_available(ch: Dictionary) -> bool:
+	var req: Dictionary = ch.get("requires", {})
+	if talers < int(req.get("talers", 0)):
+		return false
+	if free_housing() < int(req.get("housing", 0)):
+		return false
+	for r in req.get("res", {}):
+		if res[r] < float(req["res"][r]):
+			return false
+	return true
+
+
+func choice_chance(ch: Dictionary, exp_id: int = -1) -> float:
+	if ch.has("chance"):
+		return float(ch["chance"])
+	if ch.has("vs_defense"):
+		var d := defense()
+		return clampf(d / (d + float(ch["vs_defense"])), 0.05, 0.95)
+	if ch.has("vs_war"):
+		var e = expedition_by_id(exp_id)
+		var pw := party_power(e) * 3.0 if e != null else 3.0
+		return clampf(pw / (pw + float(ch["vs_war"])), 0.05, 0.95)
+	return 1.0
+
+
+func resolve(event_id: String, choice_i: int, exp_id: int = -1) -> String:
+	var ev := event_by_id(event_id)
+	var ch: Dictionary = ev["choices"][choice_i]
+	events_seen[event_id] = true
+	var text := ""
+	var eff: Dictionary = {}
+	if ch.has("chance") or ch.has("vs_defense") or ch.has("vs_war"):
+		var out: Dictionary = ch["success"] if randf() < choice_chance(ch, exp_id) else ch["fail"]
+		text = out.get("text", "")
+		eff = out.get("effects", {})
+	else:
+		text = ch.get("result", "")
+		eff = ch.get("effects", {})
+	var summary := apply_effects(eff, exp_id)
+	var e = expedition_by_id(exp_id)
+	if e != null:
+		e["waiting"] = false
+	changed.emit()
+	if summary != "":
+		text += "\n\n[color=#6b4a2a]" + summary + "[/color]"
+	return text
+
+
+func apply_effects(eff: Dictionary, exp_id: int = -1) -> String:
+	var parts: Array[String] = []
+	if eff.has("talers"):
+		var v := int(eff["talers"])
+		talers = maxi(0, talers + v)
+		parts.append("%+d тал." % v)
+	if eff.has("chervintsi"):
+		var v := int(eff["chervintsi"])
+		chervintsi += v
+		parts.append("%+d червінців" % v)
+	if eff.has("vplyv"):
+		var v := int(eff["vplyv"])
+		vplyv = maxi(0, vplyv + v)
+		parts.append("вплив %+d" % v)
+	if eff.has("lad"):
+		var v := float(eff["lad"])
+		lad = clampf(lad + v, 0.0, 100.0)
+		parts.append("лад %+d" % int(v))
+	for r in eff.get("res", {}):
+		var v := float(eff["res"][r])
+		res[r] = clampf(res[r] + v, 0.0, float(storage()))
+		parts.append("%s %+d" % [RES[r]["name"], int(v)])
+	for r in eff.get("res_pct", {}):
+		var lost := floorf(res[r] * float(eff["res_pct"][r]))
+		res[r] -= lost
+		if lost > 0:
+			parts.append("%s −%d" % [RES[r]["name"], int(lost)])
+	if eff.has("person"):
+		if free_housing() > 0:
+			var p := _add_person(make_person(eff["person"].get("kind", "kozak")))
+			var e0 = expedition_by_id(exp_id)
+			if e0 != null:
+				p["away"] = true
+				e0["people"].append(p["id"])
+			parts.append("на хуторі новий %s: %s (%s)" % [kind_name(p["kind"]), p["name"], trait_names(p)])
+		else:
+			parts.append("[хата повна, людина не залишилась]")
+	var e = expedition_by_id(exp_id)
+	if e != null:
+		if eff.has("exp_mult"):
+			e["mult"] = float(e["mult"]) * float(eff["exp_mult"])
+			parts.append("здобич ×%.2f" % float(eff["exp_mult"]))
+		if eff.has("exp_hours"):
+			e["end"] = float(e["end"]) + float(eff["exp_hours"]) * 3600.0
+			parts.append("дорога %+d год" % int(eff["exp_hours"]))
+		if eff.has("exp_deaths"):
+			e["deaths"] = int(e["deaths"]) + int(eff["exp_deaths"])
+			parts.append("[color=#8a2f1f]втрати в загоні[/color]")
+	return ", ".join(parts)
+
+
+# ================= Завдання =================
+
+func current_goal() -> Variant:
+	return GOALS[goal_index] if goal_index < GOALS.size() else null
+
+
+func goal_progress(g: Dictionary) -> Array:
+	match g["type"]:
+		"build":
+			return [mini(int(buildings[g["building"]]["level"]), int(g["level"])), int(g["level"])]
+		"assign":
+			return [mini(workers(g["building"]).size(), int(g["count"])), int(g["count"])]
+		"collect":
+			return [mini(int(stats["collected"].get(g["res"], 0)), int(g["amount"])), int(g["amount"])]
+		"earn":
+			return [mini(int(stats["earned"]), int(g["amount"])), int(g["amount"])]
+		"people":
+			return [mini(people.size(), int(g["count"])), int(g["count"])]
+		"vplyv":
+			return [mini(vplyv, int(g["amount"])), int(g["amount"])]
+		"expedition":
+			return [mini(int(stats["expeditions"].get(g["kind"], 0)), int(g["count"])), int(g["count"])]
+	return [0, 1]
+
+
+func goal_done() -> bool:
+	var g = current_goal()
+	if g == null:
+		return false
+	var pr := goal_progress(g)
+	return pr[0] >= pr[1]
+
+
+func claim_goal() -> void:
+	if not goal_done():
+		return
+	var g: Dictionary = current_goal()
+	var rw: Dictionary = g.get("reward", {})
+	talers += int(rw.get("talers", 0))
+	chervintsi += int(rw.get("chervintsi", 0))
+	vplyv += int(rw.get("vplyv", 0))
+	goal_index += 1
+	log_msg("Завдання виконано: %s." % g["title"])
+	changed.emit()

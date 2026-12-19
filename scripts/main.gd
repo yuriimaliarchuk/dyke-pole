@@ -1,14 +1,17 @@
 extends Control
-## Головна сцена: збирає UI кодом, керує подорожжю і діалогами.
+## Головний екран (мобільний портрет 720x1280): верхня панель, хутір, контекстна панель знизу,
+## вкладки «Люди», «Мапа», «Завдання» як аркуші поверх хутора, діалоги подій.
+## Структура перебудовується лише на G.changed; живі числа (таймери, готове добро) оновлює _tick_live().
 
-const MapView := preload("res://scripts/map_view.gd")
-const DAYS_PER_SEC := 4.0
-const MAP_SIZE := Vector2(900, 680)
+const KhutirView := preload("res://scripts/khutir_view.gd")
+const W := 720.0
+const TOP_H := 120.0
+const VIEW_H := 800.0
+const NAV_H := 104.0
+const H := 1280.0
 
-# Палітра: темне дерево + пергамент, м'який контраст
 const C_BG := Color("#231b13")
 const C_PANEL := Color("#2f251a")
-const C_PANEL_2 := Color("#3a2e21")
 const C_LINE := Color("#5c4a33")
 const C_PAPER := Color("#ecdfc0")
 const C_GOLD := Color("#e0b25a")
@@ -17,30 +20,32 @@ const C_MUTED := Color("#b3a17e")
 const C_BAD := Color("#e88b6c")
 const C_GOOD := Color("#a9d08e")
 const C_INK := Color("#3a2914")
+const SPEEDS := [1.0, 10.0, 60.0, 600.0]
 
 var serif: Font
 var serif_bold: Font
-
-var map_view: Control
 var top_bar: RichTextLabel
-var side: VBoxContainer
-var log_box: RichTextLabel
+var speed_btn: Button
+var view: Control
+var view_clip: Control
+var panel: PanelContainer
+var panel_box: VBoxContainer
+var _pan_tween: Tween
+var sheet: PanelContainer
+var sheet_box: VBoxContainer
+var nav_buttons := {}
+var tab := "khutir"
 var dim: ColorRect
 var dlg: PanelContainer
 var dlg_title: Label
 var dlg_text: RichTextLabel
 var dlg_buttons: VBoxContainer
 
-var traveling := false
-var paused := false
-var travel_target := ""
-var travel_from := Vector2.ZERO
-var travel_to := Vector2.ZERO
-var travel_total := 1
-var travel_progress := 0.0
-var travel_days_done := 0
-var trade_qty := 1
+var live: Array = []           # [node, text_fn, disabled_fn]
+var trade_n := 2
+var war_n := 3
 var _refresh_queued := false
+var _live_acc := 0.0
 
 
 func _ready() -> void:
@@ -50,24 +55,31 @@ func _ready() -> void:
 	fv.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): 700}
 	serif_bold = fv
 	theme = _make_theme()
-	_build_ui()
-	GS.changed.connect(_queue_refresh)
-	GS.log_added.connect(_on_log)
-	map_view.player_pos = GS.town_pos(GS.current_town)
+	_build()
+	G.changed.connect(_queue_refresh)
+	G.popup_ready.connect(_next_popup)
+	G.log_added.connect(func(t): pass)
 	_refresh()
-	_show_intro()
+	_next_popup()
+
+
+func _process(delta: float) -> void:
+	_live_acc += delta
+	if _live_acc >= 0.25:
+		_live_acc = 0.0
+		_tick_live()
 
 
 # ================= Тема =================
 
-func _style(bg: Color, border := Color.TRANSPARENT, radius := 4, pad_h := 10, pad_v := 10, bw := 1) -> StyleBoxFlat:
+func _style(bg: Color, border := Color.TRANSPARENT, radius := 10, ph := 16, pv := 12, bw := 2) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
 	s.set_corner_radius_all(radius)
-	s.content_margin_left = pad_h
-	s.content_margin_right = pad_h
-	s.content_margin_top = pad_v
-	s.content_margin_bottom = pad_v
+	s.content_margin_left = ph
+	s.content_margin_right = ph
+	s.content_margin_top = pv
+	s.content_margin_bottom = pv
 	if border.a > 0.0:
 		s.set_border_width_all(bw)
 		s.border_color = border
@@ -76,357 +88,261 @@ func _style(bg: Color, border := Color.TRANSPARENT, radius := 4, pad_h := 10, pa
 
 func _make_theme() -> Theme:
 	var th := Theme.new()
-	th.default_font_size = 16
-	# Кнопки
-	th.set_stylebox("normal", "Button", _style(Color("#4a3a28"), Color("#7a6142"), 4, 10, 5))
-	th.set_stylebox("hover", "Button", _style(Color("#5d4930"), Color("#a07e4c"), 4, 10, 5))
-	th.set_stylebox("pressed", "Button", _style(Color("#6e5536"), C_GOLD, 4, 10, 5))
-	th.set_stylebox("hover_pressed", "Button", _style(Color("#6e5536"), C_GOLD, 4, 10, 5))
-	th.set_stylebox("disabled", "Button", _style(Color("#2c2319"), Color("#3e3224"), 4, 10, 5))
+	th.default_font_size = 24
+	th.set_stylebox("normal", "Button", _style(Color("#4a3a28"), Color("#7a6142")))
+	th.set_stylebox("hover", "Button", _style(Color("#5d4930"), Color("#a07e4c")))
+	th.set_stylebox("pressed", "Button", _style(Color("#6e5536"), C_GOLD))
+	th.set_stylebox("hover_pressed", "Button", _style(Color("#6e5536"), C_GOLD))
+	th.set_stylebox("disabled", "Button", _style(Color("#2c2319"), Color("#3e3224")))
 	th.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	th.set_color("font_color", "Button", C_TEXT)
 	th.set_color("font_hover_color", "Button", Color("#fff3d6"))
 	th.set_color("font_pressed_color", "Button", Color("#fff3d6"))
-	th.set_color("font_hover_pressed_color", "Button", Color("#fff3d6"))
 	th.set_color("font_disabled_color", "Button", Color("#6f6250"))
-	th.set_font_size("font_size", "Button", 15)
-	# Текст
+	th.set_font_size("font_size", "Button", 23)
 	th.set_color("font_color", "Label", C_TEXT)
 	th.set_color("default_color", "RichTextLabel", C_TEXT)
-	# Підказки
-	th.set_stylebox("panel", "TooltipPanel", _style(C_PAPER, Color("#6b4f2a"), 4, 10, 8))
-	th.set_color("font_color", "TooltipLabel", C_INK)
-	th.set_font_size("font_size", "TooltipLabel", 14)
-	# Розділювачі, смуги
 	var sep := StyleBoxLine.new()
 	sep.color = C_LINE
-	sep.thickness = 1
+	sep.thickness = 2
 	th.set_stylebox("separator", "HSeparator", sep)
-	th.set_constant("separation", "HSeparator", 10)
-	th.set_stylebox("background", "ProgressBar", _style(Color("#1e1710"), C_LINE, 3, 0, 0))
-	th.set_stylebox("fill", "ProgressBar", _style(Color("#a8843e"), Color.TRANSPARENT, 3, 0, 0))
-	th.set_stylebox("scroll", "VScrollBar", _style(Color("#251d14"), Color.TRANSPARENT, 3, 3, 3))
-	th.set_stylebox("grabber", "VScrollBar", _style(Color("#5c4a33"), Color.TRANSPARENT, 3, 3, 3))
-	th.set_stylebox("grabber_highlight", "VScrollBar", _style(Color("#7a6142"), Color.TRANSPARENT, 3, 3, 3))
-	th.set_stylebox("grabber_pressed", "VScrollBar", _style(Color("#8f7350"), Color.TRANSPARENT, 3, 3, 3))
+	th.set_constant("separation", "HSeparator", 18)
+	th.set_stylebox("scroll", "VScrollBar", _style(Color("#251d14"), Color.TRANSPARENT, 4, 4, 4))
+	th.set_stylebox("grabber", "VScrollBar", _style(Color("#5c4a33"), Color.TRANSPARENT, 4, 4, 4))
+	th.set_stylebox("grabber_highlight", "VScrollBar", _style(Color("#7a6142"), Color.TRANSPARENT, 4, 4, 4))
+	th.set_stylebox("grabber_pressed", "VScrollBar", _style(Color("#8f7350"), Color.TRANSPARENT, 4, 4, 4))
 	return th
 
 
-# ================= UI =================
+# ================= Збирання UI =================
 
-func _build_ui() -> void:
+func _build() -> void:
 	var bg := ColorRect.new()
 	bg.color = C_BG
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 
-	# --- Верхня панель ---
+	# Верхня панель
 	var top := PanelContainer.new()
 	top.position = Vector2.ZERO
-	top.size = Vector2(1280, 40)
-	var ts := _style(Color("#1c150e"), Color.TRANSPARENT, 0, 14, 8)
-	ts.border_width_bottom = 1
+	top.size = Vector2(W, TOP_H)
+	var ts := _style(Color("#1c150e"), Color.TRANSPARENT, 0, 18, 10)
+	ts.border_width_bottom = 2
 	ts.border_color = C_LINE
 	top.add_theme_stylebox_override("panel", ts)
 	add_child(top)
 	top_bar = RichTextLabel.new()
 	top_bar.bbcode_enabled = true
 	top_bar.scroll_active = false
-	top_bar.autowrap_mode = TextServer.AUTOWRAP_OFF
-	top_bar.add_theme_font_size_override("normal_font_size", 15)
+	top_bar.add_theme_font_size_override("normal_font_size", 22)
+	top_bar.add_theme_font_size_override("bold_font_size", 24)
+	top_bar.add_theme_font_override("bold_font", serif_bold)
 	top.add_child(top_bar)
+	speed_btn = _button("×1", _cycle_speed)
+	speed_btn.position = Vector2(W - 92, 12)
+	speed_btn.size = Vector2(80, 44)
+	speed_btn.add_theme_font_size_override("font_size", 18)
+	speed_btn.tooltip_text = "Швидкість часу (для тестів)"
+	add_child(speed_btn)
 
-	# --- Мапа ---
-	map_view = MapView.new()
-	map_view.label_font = serif_bold
-	map_view.position = Vector2(0, 40)
-	map_view.size = MAP_SIZE
-	map_view.clip_contents = true
-	add_child(map_view)
-	map_view.town_clicked.connect(_on_town_clicked)
+	# Хутір
+	view_clip = Control.new()
+	view_clip.position = Vector2(0, TOP_H)
+	view_clip.size = Vector2(W, H - TOP_H - NAV_H)
+	view_clip.clip_contents = true
+	add_child(view_clip)
+	view = KhutirView.new()
+	view.font = serif_bold
+	view.position = Vector2.ZERO
+	view.size = Vector2(W, VIEW_H)
+	view_clip.add_child(view)
+	view.building_tapped.connect(func(_id): _queue_refresh())
 
-	# --- Права панель ---
-	var right := PanelContainer.new()
-	right.position = Vector2(900, 40)
-	right.size = Vector2(380, 680)
-	var rs := _style(C_PANEL, Color.TRANSPARENT, 0, 14, 12)
-	rs.border_width_left = 1
-	rs.border_color = C_LINE
-	right.add_theme_stylebox_override("panel", rs)
-	add_child(right)
-	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 6)
-	right.add_child(rv)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	rv.add_child(scroll)
-	side = VBoxContainer.new()
-	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	side.add_theme_constant_override("separation", 7)
-	scroll.add_child(side)
-	var log_panel := PanelContainer.new()
-	log_panel.add_theme_stylebox_override("panel", _style(Color("#251d14"), C_LINE, 4, 8, 6))
-	rv.add_child(log_panel)
-	log_box = RichTextLabel.new()
-	log_box.bbcode_enabled = true
-	log_box.scroll_following = true
-	log_box.custom_minimum_size = Vector2(0, 110)
-	log_box.add_theme_font_size_override("normal_font_size", 13)
-	log_box.add_theme_color_override("default_color", C_MUTED)
-	log_panel.add_child(log_box)
+	# Нижня контекстна панель
+	var pnl := PanelContainer.new()
+	panel = pnl
+	pnl.position = Vector2(0, TOP_H + VIEW_H)
+	pnl.size = Vector2(W, H - TOP_H - VIEW_H - NAV_H)
+	var ps := _style(C_PANEL, Color.TRANSPARENT, 0, 22, 14)
+	ps.border_width_top = 2
+	ps.border_color = C_LINE
+	pnl.add_theme_stylebox_override("panel", ps)
+	add_child(pnl)
+	var pscroll := ScrollContainer.new()
+	pscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pnl.add_child(pscroll)
+	panel_box = VBoxContainer.new()
+	panel_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_box.add_theme_constant_override("separation", 10)
+	pscroll.add_child(panel_box)
 
-	# --- Діалог ---
+	# Аркуш вкладок (поверх хутора і панелі)
+	sheet = PanelContainer.new()
+	sheet.position = Vector2(0, TOP_H)
+	sheet.size = Vector2(W, H - TOP_H - NAV_H)
+	sheet.add_theme_stylebox_override("panel", _style(C_PANEL, Color.TRANSPARENT, 0, 24, 18))
+	sheet.visible = false
+	add_child(sheet)
+	var sscroll := ScrollContainer.new()
+	sscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sheet.add_child(sscroll)
+	sheet_box = VBoxContainer.new()
+	sheet_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sheet_box.add_theme_constant_override("separation", 12)
+	sscroll.add_child(sheet_box)
+
+	# Навігація
+	var nav := HBoxContainer.new()
+	nav.position = Vector2(0, H - NAV_H)
+	nav.size = Vector2(W, NAV_H)
+	nav.add_theme_constant_override("separation", 0)
+	add_child(nav)
+	for t in [["khutir", "Хутір"], ["people", "Люди"], ["map", "Мапа"], ["goals", "Завдання"]]:
+		var tid: String = t[0]
+		var b := _button(t[1], func(): _set_tab(tid))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, NAV_H)
+		b.add_theme_font_override("font", serif_bold)
+		b.add_theme_font_size_override("font_size", 24)
+		for st in ["normal", "hover", "pressed", "hover_pressed"]:
+			var s := _style(Color("#1c150e") if st == "normal" else Color("#2a2016"), Color.TRANSPARENT, 0, 4, 4)
+			s.border_width_top = 2
+			s.border_color = C_LINE
+			b.add_theme_stylebox_override(st, s)
+		nav.add_child(b)
+		nav_buttons[tid] = b
+
+	# Діалог
 	dim = ColorRect.new()
-	dim.color = Color(0.05, 0.03, 0.01, 0.6)
+	dim.color = Color(0.05, 0.03, 0.01, 0.65)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	dim.visible = false
 	add_child(dim)
 	dlg = PanelContainer.new()
-	var ds := _style(C_PAPER, Color("#7a5a30"), 6, 26, 22, 2)
-	ds.shadow_color = Color(0, 0, 0, 0.45)
-	ds.shadow_size = 18
+	var ds := _style(C_PAPER, Color("#7a5a30"), 14, 34, 30, 3)
+	ds.shadow_color = Color(0, 0, 0, 0.5)
+	ds.shadow_size = 24
 	dlg.add_theme_stylebox_override("panel", ds)
-	dlg.custom_minimum_size = Vector2(540, 0)
+	dlg.custom_minimum_size = Vector2(640, 0)
 	dlg.visible = false
 	add_child(dlg)
 	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 12)
+	dv.add_theme_constant_override("separation", 18)
 	dlg.add_child(dv)
 	dlg_title = Label.new()
 	dlg_title.add_theme_font_override("font", serif_bold)
-	dlg_title.add_theme_font_size_override("font_size", 26)
+	dlg_title.add_theme_font_size_override("font_size", 34)
 	dlg_title.add_theme_color_override("font_color", Color("#4a2e12"))
+	dlg_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dlg_title.custom_minimum_size = Vector2(572, 0)
 	dv.add_child(dlg_title)
 	dlg_text = RichTextLabel.new()
 	dlg_text.bbcode_enabled = true
 	dlg_text.fit_content = true
-	dlg_text.custom_minimum_size = Vector2(488, 0)
+	dlg_text.custom_minimum_size = Vector2(572, 0)
 	dlg_text.add_theme_color_override("default_color", Color("#2e2112"))
 	dlg_text.add_theme_font_override("normal_font", serif)
 	dlg_text.add_theme_font_override("bold_font", serif_bold)
-	dlg_text.add_theme_font_size_override("normal_font_size", 17)
-	dlg_text.add_theme_font_size_override("bold_font_size", 17)
+	dlg_text.add_theme_font_override("italics_font", serif)
+	dlg_text.add_theme_font_size_override("normal_font_size", 24)
+	dlg_text.add_theme_font_size_override("bold_font_size", 24)
+	dlg_text.add_theme_font_size_override("italics_font_size", 24)
 	dv.add_child(dlg_text)
 	dlg_buttons = VBoxContainer.new()
-	dlg_buttons.add_theme_constant_override("separation", 7)
+	dlg_buttons.add_theme_constant_override("separation", 10)
 	dv.add_child(dlg_buttons)
 
 
-func _button(text: String, cb: Callable, disabled := false, tooltip := "") -> Button:
+# ================= Хелпери =================
+
+func _button(text: String, cb: Callable, disabled := false) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.disabled = disabled
-	b.tooltip_text = tooltip
 	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(0, 60)
 	b.pressed.connect(cb)
 	return b
 
 
-func _label(text: String, fsize := 15, col := C_TEXT, wrap := false) -> Label:
+func _label(text: String, fsize := 22, col := C_TEXT, wrap := true) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", fsize)
 	l.add_theme_color_override("font_color", col)
 	if wrap:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.custom_minimum_size = Vector2(340, 0)
+		l.custom_minimum_size = Vector2(620, 0)
 	return l
 
 
-func _rich(bb: String, fsize := 14) -> RichTextLabel:
+func _title(text: String, fsize := 32, col := C_GOLD) -> Label:
+	var l := _label(text, fsize, col)
+	l.add_theme_font_override("font", serif_bold)
+	return l
+
+
+func _rich(bb: String, fsize := 22) -> RichTextLabel:
 	var r := RichTextLabel.new()
 	r.bbcode_enabled = true
 	r.fit_content = true
 	r.scroll_active = false
-	r.custom_minimum_size = Vector2(340, 0)
+	r.custom_minimum_size = Vector2(620, 0)
 	r.add_theme_font_size_override("normal_font_size", fsize)
 	r.add_theme_font_size_override("bold_font_size", fsize)
+	r.add_theme_font_override("bold_font", serif_bold)
 	r.text = bb
 	return r
 
 
-func _header(text: String) -> void:
-	side.add_child(HSeparator.new())
-	var l := _label(text, 18, C_GOLD)
-	l.add_theme_font_override("font", serif_bold)
-	side.add_child(l)
+func _row(children: Array) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	for c in children:
+		h.add_child(c)
+	return h
+
+
+## Живий елемент: текст і/або стан кнопки оновлюються 4 рази на секунду.
+func _live(node: Control, text_fn: Callable, disabled_fn: Callable = Callable()) -> Control:
+	live.append([node, text_fn, disabled_fn])
+	_apply_live([node, text_fn, disabled_fn])
+	return node
+
+
+func _apply_live(l: Array) -> void:
+	var node: Control = l[0]
+	if not is_instance_valid(node):
+		return
+	var tf: Callable = l[1]
+	var df: Callable = l[2]
+	if tf.is_valid():
+		var t: String = tf.call()
+		if node is RichTextLabel:
+			if node.text != t:
+				node.text = t
+		elif node.get("text") != t:
+			node.set("text", t)
+	if df.is_valid() and node is Button:
+		node.disabled = df.call()
+
+
+func _tick_live() -> void:
+	_refresh_top()
+	for l in live:
+		_apply_live(l)
 
 
 func _hex(c: Color) -> String:
 	return "#" + c.to_html(false)
 
 
-# ================= Діалоги =================
-
-## choices: масив словників {text, cb: Callable, disabled: bool}
-func show_dialog(title: String, text: String, choices: Array) -> void:
-	dlg_title.text = title
-	dlg_text.text = text
-	for c in dlg_buttons.get_children():
-		dlg_buttons.remove_child(c)
-		c.queue_free()
-	for ch in choices:
-		var cb: Callable = ch["cb"]
-		var b := _button(ch["text"], func():
-			_hide_dialog()
-			cb.call(), ch.get("disabled", false), ch.get("tooltip", ""))
-		b.add_theme_font_size_override("font_size", 16)
-		b.custom_minimum_size = Vector2(0, 36)
-		dlg_buttons.add_child(b)
-	dim.visible = true
-	dlg.visible = true
-	dlg.reset_size()
-	await get_tree().process_frame
-	dlg.reset_size()
-	dlg.position = ((Vector2(1280, 720) - dlg.size) / 2.0).round()
+func _num(v: float) -> String:
+	return str(int(floor(v)))
 
 
-func _hide_dialog() -> void:
-	dim.visible = false
-	dlg.visible = false
-
-
-func _show_intro() -> void:
-	show_dialog("Дике Поле, весна 1620 року",
-		"Ви отаман ватаги з [b]%d козаків[/b]. У скарбниці %d талерів, у возах риба, трохи солі й пороху.\n\n" % [GS.cossacks, GS.gold] +
-		"Кожен товар має своє призначення. [b]Риба[/b] годує ватагу, [b]сіль[/b] не дає їй зіпсуватися в дорозі, [b]порох[/b] вирішує набіги, [b]хутро[/b] рятує взимку, а [b]шовк[/b] купує прихильність.\n\n" +
-		"[b]Мета:[/b] набрати [b]%d слави[/b] і стати [b]кошовим отаманом[/b] на козацькій раді.\n\n" % GS.RADA_SLAVA +
-		"[color=#6b5a3a]Клацніть місто на мапі, щоб вирушити. Наведіть курсор на товар, щоб дізнатися, навіщо він.[/color]",
-		[{"text": "До діла!", "cb": func(): pass}])
-
-
-func _show_event(ev: Dictionary, on_done: Callable) -> void:
-	var choices: Array = []
-	for ch in ev["choices"]:
-		var t: String = ch["text"]
-		var req: Dictionary = ch.get("requires", {})
-		var req_parts: Array[String] = []
-		if req.has("gold"):
-			req_parts.append("%d тал." % int(req["gold"]))
-		for g in req.get("cargo", {}):
-			req_parts.append("%s ×%d" % [GS.goods[g]["name"].to_lower(), int(req["cargo"][g])])
-		if not req_parts.is_empty():
-			t += "  [%s]" % ", ".join(req_parts)
-		if ch.has("chance") or ch.has("vs"):
-			t += "  (шанс ~%d%%)" % int(round(GS.choice_chance(ch) * 100))
-		var chd: Dictionary = ch
-		choices.append({
-			"text": t,
-			"disabled": not GS.choice_available(ch),
-			"cb": func():
-				var res := GS.resolve_choice(ev, chd)
-				show_dialog(ev["title"], res, [{"text": "Далі", "cb": func(): _after_event(on_done)}])
-		})
-	show_dialog(ev["title"], ev["text"], choices)
-
-
-func _after_event(on_done: Callable) -> void:
-	if GS.game_over:
-		_end_dialog()
-		return
-	on_done.call()
-
-
-func _end_dialog() -> void:
-	traveling = false
-	map_view.route_target = ""
-	if GS.victory:
-		show_dialog("Кошовий отаман!",
-			"За %d днів ви пройшли шлях від ватажка до кошового. Слава: %d, скарбниця: %d талерів.\n\nКінець прототипу. Дякуємо за гру!" % [GS.day, GS.slava, GS.gold],
-			[{"text": "Нова гра", "cb": _restart}])
-	else:
-		show_dialog("Кінець",
-			"Ваша ватага розвіялась по степу. Минуло %d днів." % GS.day,
-			[{"text": "Спробувати ще раз", "cb": _restart}])
-
-
-func _restart() -> void:
-	GS.new_game()
-	log_box.clear()
-	map_view.player_pos = GS.town_pos(GS.current_town)
-	map_view.queue_redraw()
-	_show_intro()
-
-
-# ================= Подорож =================
-
-func _on_town_clicked(t: String) -> void:
-	if traveling or dlg.visible or GS.game_over or t == GS.current_town:
-		return
-	var days := GS.travel_days(GS.current_town, t)
-	var lines: Array[String] = ["Дорога займе близько [b]%d днів[/b]." % days]
-	if GS.season() == "winter":
-		lines.append("[color=#7a3b2a]Зима: дорога повільніша, без кожухів люди мерзнуть.[/color]")
-	lines.append("")
-	for f in GS.trip_forecast(days, t):
-		var col := "#8a2f1f" if f[1] else "#3f5a26"
-		lines.append("[color=%s]• %s[/color]" % [col, f[0]])
-	show_dialog("Вирушити до %s?" % GS.towns[t]["name_gen"], "\n".join(lines),
-		[{"text": "Рушати", "cb": func(): _start_travel(t)},
-		 {"text": "Лишитися й докупити", "cb": func(): pass}])
-
-
-func _start_travel(t: String) -> void:
-	traveling = true
-	paused = false
-	travel_target = t
-	travel_from = GS.town_pos(GS.current_town)
-	travel_to = GS.town_pos(t)
-	travel_total = GS.travel_days(GS.current_town, t)
-	travel_progress = 0.0
-	travel_days_done = 0
-	map_view.route_target = t
-	GS.reset_trip()
-	GS.log_msg("Вирушаємо до %s." % GS.towns[t]["name_gen"])
-	_queue_refresh()
-
-
-func _process(delta: float) -> void:
-	if not traveling or paused or dlg.visible:
-		return
-	travel_progress = minf(travel_progress + delta * DAYS_PER_SEC, float(travel_days_done + 1))
-	map_view.player_pos = travel_from.lerp(travel_to, travel_progress / float(travel_total))
-	map_view.queue_redraw()
-	if travel_progress >= travel_days_done + 1:
-		travel_days_done += 1
-		GS.pass_day(true)
-		if GS.game_over:
-			_end_dialog()
-			return
-		if travel_days_done >= travel_total:
-			_arrive()
-		elif randf() < GS.ROAD_EVENT_CHANCE:
-			var ev := GS.pick_event(["road"])
-			if not ev.is_empty():
-				paused = true
-				_show_event(ev, func(): paused = false)
-
-
-func _arrive() -> void:
-	traveling = false
-	map_view.route_target = ""
-	GS.current_town = travel_target
-	map_view.player_pos = travel_to
-	map_view.queue_redraw()
-	var tr: Dictionary = GS.trip
-	var parts: Array[String] = ["з'їдено риби: %d" % tr["eaten"]]
-	if tr["spoiled"] > 0:
-		parts.append("[color=#e88b6c]зіпсувалося без солі: %d[/color]" % tr["spoiled"])
-	if tr["frozen"] > 0:
-		parts.append("[color=#e88b6c]замерзло козаків: %d[/color]" % tr["frozen"])
-	if tr["hungry"] > 0:
-		parts.append("[color=#e88b6c]днів голоду: %d[/color]" % tr["hungry"])
-	GS.log_msg("Прибули до %s. %s." % [GS.towns[travel_target]["name_gen"], ", ".join(parts)])
-	_queue_refresh()
-	if randf() < GS.TOWN_EVENT_CHANCE:
-		var ev := GS.pick_event(GS.where_tags_for_town(travel_target))
-		if not ev.is_empty():
-			_show_event(ev, func(): pass)
-
-
-# ================= Права панель =================
+# ================= Оновлення =================
 
 func _queue_refresh() -> void:
 	if not _refresh_queued:
@@ -436,256 +352,436 @@ func _queue_refresh() -> void:
 
 func _refresh() -> void:
 	_refresh_queued = false
+	live = []
 	_refresh_top()
-	map_view.queue_redraw()
-	for c in side.get_children():
-		side.remove_child(c)
+	speed_btn.text = "×%d" % int(G.speed)
+	for t in nav_buttons:
+		nav_buttons[t].add_theme_color_override("font_color", C_GOLD if t == tab else C_MUTED)
+	_clear(panel_box)
+	if view.selected != "":
+		_building_panel(view.selected)
+	else:
+		_goal_card(panel_box, true)
+	_layout_panel()
+	sheet.visible = tab != "khutir"
+	if sheet.visible:
+		_clear(sheet_box)
+		match tab:
+			"people": _people_sheet()
+			"map": _map_sheet()
+			"goals": _goals_sheet()
+
+
+## Нижній аркуш: вищий, коли вибрано будівлю; хутір прокручується, щоб будівлю було видно.
+func _layout_panel() -> void:
+	var ph := 470.0 if view.selected != "" else 250.0
+	panel.position = Vector2(0, H - NAV_H - ph)
+	panel.size = Vector2(W, ph)
+	var visible_h := H - NAV_H - ph - TOP_H
+	var off := 0.0
+	if view.selected != "":
+		var py: float = KhutirView.PLOTS[view.selected].y
+		off = clampf(py - visible_h / 2.0 + 20.0, 0.0, maxf(0.0, VIEW_H - visible_h))
+	if _pan_tween:
+		_pan_tween.kill()
+	_pan_tween = create_tween()
+	_pan_tween.tween_property(view, "position:y", -off, 0.25).set_trans(Tween.TRANS_SINE)
+
+
+func _clear(box: Control) -> void:
+	for c in box.get_children():
+		box.remove_child(c)
 		c.queue_free()
-
-	if traveling:
-		var h := _label("У дорозі", 26, C_GOLD)
-		h.add_theme_font_override("font", serif_bold)
-		side.add_child(h)
-		side.add_child(_label("До %s · день %d з %d" % [GS.towns[travel_target]["name_gen"], travel_days_done, travel_total], 15, C_MUTED))
-		_add_supplies()
-		_add_news()
-		return
-
-	var t := GS.current_town
-	var town: Dictionary = GS.towns[t]
-	var f := GS.faction_of(t)
-	var title := _label(town["name"], 26, C_GOLD)
-	title.add_theme_font_override("font", serif_bold)
-	side.add_child(title)
-	side.add_child(_label("%s · до вас %s (%d)" % [GS.factions[f]["name"], GS.rep_word(GS.rep[f]), GS.rep[f]], 14, Color(GS.factions[f]["color"]).lightened(0.45)))
-	var desc := _label(town["desc"], 14, C_MUTED, true)
-	desc.add_theme_font_override("font", serif)
-	side.add_child(desc)
-
-	if GS.game_over:
-		return
-
-	_add_supplies()
-	_add_trade(t)
-	_add_actions(t)
-	_add_news()
-	_add_reputation()
 
 
 func _refresh_top() -> void:
 	var m := _hex(C_MUTED)
-	var parts := [
-		"[color=%s]%s[/color]" % [_hex(C_GOLD), GS.date_text() + " · " + GS.season_name()],
-		"[color=%s]Талери[/color] %d" % [m, GS.gold],
-		"[color=%s]Козаки[/color] %d" % [m, GS.cossacks],
-		"[color=%s]Дух[/color] %s" % [m, _warn_num(GS.morale, GS.morale < 35)],
-		"[color=%s]Слава[/color] %d/%d" % [m, GS.slava, GS.RADA_SLAVA],
-		"[color=%s]Сила[/color] %d" % [m, int(GS.raid_power())],
-		"[color=%s]Вантаж[/color] %d/%d" % [m, GS.cargo_total(), GS.capacity()],
-	]
-	top_bar.text = "      ".join(parts)
+	var nr = G.next_rank()
+	var rank_line := "[b][color=%s]%s[/color][/b]   [color=%s]вплив %d%s[/color]" % [_hex(C_GOLD), G.rank_name(), m, G.vplyv,
+		(" / %d" % int(nr["vplyv"])) if nr != null else ""]
+	var lad_col := _hex(C_BAD) if G.lad < 35 else (_hex(C_GOOD) if G.lad >= 60 else _hex(C_TEXT))
+	var res_line := "[color=%s]Талери[/color] %d   [color=%s]Червінці[/color] %d   [color=%s]Люди[/color] %d/%d   [color=%s]Лад[/color] [color=%s]%d[/color]" % [
+		m, G.talers, m, G.chervintsi, m, G.people.size(), G.housing(), m, lad_col, int(G.lad)]
+	var r: Dictionary = G.res
+	var store := G.storage()
+	var goods := "[color=%s]Риба[/color] %s  [color=%s]Зерно[/color] %s  [color=%s]Мед[/color] %s  [color=%s]Вовна[/color] %s  [color=%s]Порох[/color] %s  [color=%s]/ %d[/color]" % [
+		m, _num(r["fish"]), m, _num(r["grain"]), m, _num(r["honey"]), m, _num(r["wool"]), m, _num(r["powder"]), m, store]
+	var t := "%s\n%s\n%s" % [rank_line, res_line, goods]
+	if top_bar.text != t:
+		top_bar.text = t
 
 
-func _warn_num(v: int, bad: bool) -> String:
-	return "[color=%s]%d[/color]" % [_hex(C_BAD), v] if bad else str(v)
+func _set_tab(t: String) -> void:
+	tab = t
+	_refresh()
 
 
-func _add_supplies() -> void:
-	_header("Ватага й запаси")
-	var bad := _hex(C_BAD)
-	var ok := _hex(C_GOOD)
-	var m := _hex(C_MUTED)
-	var c: Dictionary = GS.cargo
-	var lines: Array[String] = []
-	var fd := GS.food_days()
-	lines.append("[b]Риба[/b] %d  [color=%s]вистачить на %d дн.[/color]" % [c["fish"], bad if fd < 6 else ok, fd])
-	var raw := GS.unsalted_fish()
-	if raw > 0:
-		lines.append("[b]Сіль[/b] %d  [color=%s]несолоної риби %d, зіпсується в дорозі[/color]" % [c["salt"], bad, raw])
-	else:
-		lines.append("[b]Сіль[/b] %d  [color=%s]уся риба засолена[/color]" % [c["salt"], ok])
-	lines.append("[b]Порох[/b] %d  [color=%s]озброєно %d з %d, сила ×%.1f[/color]" % [c["powder"], bad if GS.armed() < GS.cossacks / 2 else ok, GS.armed(), GS.cossacks, GS.powder_mult()])
-	var naked := GS.unclothed()
-	var fur_col := m
-	if naked > 0 and GS.season() in ["winter", "autumn"]:
-		fur_col = bad
-	elif naked == 0:
-		fur_col = ok
-	lines.append("[b]Хутро[/b] %d  [color=%s]кожухи на %d з %d[/color]" % [c["fur"], fur_col, GS.cossacks - naked, GS.cossacks])
-	var silk_note := "для дарунків і хабарів"
-	if GS.rada_support > 0.0:
-		silk_note += ", на раді +%d%%" % int(GS.rada_support * 100)
-	lines.append("[b]Шовк[/b] %d  [color=%s]%s[/color]" % [c["silk"], m, silk_note])
-	side.add_child(_rich("\n".join(lines), 14))
+func _cycle_speed() -> void:
+	var i := SPEEDS.find(G.speed)
+	G.speed = SPEEDS[(i + 1) % SPEEDS.size()]
+	_refresh()
 
 
-func _add_trade(t: String) -> void:
-	_header("Торгівля")
-	if not GS.can_trade(t):
-		side.add_child(_label("Вас не пускають на торг: надто погана репутація. Дарунок шовком може відчинити ворота.", 14, C_BAD, true))
+# ================= Панель будівлі =================
+
+func _building_panel(id: String) -> void:
+	var b: Dictionary = G.BUILD[id]
+	var bd: Dictionary = G.buildings[id]
+	var head := _title(b["name"] + ("" if bd["level"] == 0 else "  · рівень %d" % bd["level"]), 30)
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.custom_minimum_size = Vector2(0, 0)
+	var close := _button("×", func():
+		view.selected = ""
+		_refresh())
+	close.custom_minimum_size = Vector2(60, 50)
+	panel_box.add_child(_row([head, close]))
+	panel_box.add_child(_label(b["desc"], 20, C_MUTED))
+
+	if bd["build_until"] > 0.0:
+		panel_box.add_child(_live(_label("", 24, C_GOLD), func(): return "Будується: ще %s" % G.fmt_time(G.buildings[id]["build_until"] - G.clock)))
+		panel_box.add_child(_live(_button("", func(): G.skip_build(id)),
+			func(): return "Пришвидшити · %d червінців" % G.skip_cost(id) if G.buildings[id]["build_until"] > 0.0 else "Готово",
+			func(): return G.buildings[id]["build_until"] <= 0.0 or G.chervintsi < G.skip_cost(id)))
 		return
-	var qh := HBoxContainer.new()
-	qh.add_theme_constant_override("separation", 6)
-	qh.add_child(_label("По:", 14, C_MUTED))
-	for q in [1, 5, 10]:
-		var b := _button("×%d" % q, func():
-			trade_qty = q
-			_queue_refresh())
-		b.toggle_mode = true
-		b.button_pressed = (q == trade_qty)
-		b.custom_minimum_size = Vector2(44, 0)
-		qh.add_child(b)
-	side.add_child(qh)
 
-	var grid := GridContainer.new()
-	grid.columns = 5
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 4)
-	for h in ["Товар", "Куп.", "Прод.", "Є", ""]:
-		grid.add_child(_label(h, 13, C_MUTED))
-	for g in GS.goods:
-		var gname: String = GS.goods[g]["name"]
-		var tag := ""
-		if g in GS.towns[t].get("produces", []):
-			tag = " ↓"
-		elif g in GS.towns[t].get("demands", []):
-			tag = " ↑"
-		var nl := _label(gname + tag, 15)
-		nl.tooltip_text = GS.goods[g]["role"]
-		nl.mouse_filter = Control.MOUSE_FILTER_STOP
-		grid.add_child(nl)
-		var nm := GS.news_mult(t, g)
-		var news_col := C_BAD if nm > 1.05 else (Color("#8fc4d6") if nm < 0.95 else Color())
-		var bl := _label(str(GS.buy_price(t, g)), 15, news_col if news_col != Color() else Color("#e8c86a"))
-		var sl := _label(str(GS.sell_price(t, g)), 15, news_col if news_col != Color() else C_GOOD)
-		if news_col != Color():
-			bl.tooltip_text = "Ціну змінили вісті (×%.1f)" % nm
-			sl.tooltip_text = bl.tooltip_text
-			bl.mouse_filter = Control.MOUSE_FILTER_STOP
-			sl.mouse_filter = Control.MOUSE_FILTER_STOP
-		grid.add_child(bl)
-		grid.add_child(sl)
-		grid.add_child(_label(str(GS.cargo[g]), 15))
-		var bh := HBoxContainer.new()
-		bh.add_theme_constant_override("separation", 4)
-		var gid: String = g
-		var bb := _button("Купити", func(): GS.buy(t, gid, trade_qty),
-			GS.gold < GS.buy_price(t, g) or GS.cargo_total() >= GS.capacity())
-		var sb := _button("Продати", func(): GS.sell(t, gid, trade_qty), GS.cargo[g] <= 0)
-		for b in [bb, sb]:
-			b.add_theme_font_size_override("font_size", 13)
-			b.add_theme_stylebox_override("normal", _style(Color("#4a3a28"), Color("#7a6142"), 3, 6, 2))
-			b.add_theme_stylebox_override("hover", _style(Color("#5d4930"), Color("#a07e4c"), 3, 6, 2))
-			b.add_theme_stylebox_override("pressed", _style(Color("#6e5536"), C_GOLD, 3, 6, 2))
-			b.add_theme_stylebox_override("disabled", _style(Color("#2c2319"), Color("#3e3224"), 3, 6, 2))
-		bh.add_child(bb)
-		bh.add_child(sb)
-		grid.add_child(bh)
-	side.add_child(grid)
-	side.add_child(_label("↓ місто виробляє (дешево) · ↑ місто потребує (дорого)\nКольорові ціни змінили вісті. Наведіть на товар, щоб дізнатися, навіщо він.", 12, C_MUTED, true))
-
-
-func _add_actions(t: String) -> void:
-	_header("Дії")
-	var town: Dictionary = GS.towns[t]
-	var f := GS.faction_of(t)
-
-	if town.get("recruit", false):
-		side.add_child(_label("Охочих до ватаги: %d (по %d тал.)" % [GS.recruits, GS.RECRUIT_PRICE], 14, C_MUTED))
-		var rh := HBoxContainer.new()
-		rh.add_theme_constant_override("separation", 6)
-		for n in [1, 5, 10]:
-			rh.add_child(_button("Набрати %d" % n, func(): GS.recruit(n),
-				GS.recruits <= 0 or GS.gold < GS.RECRUIT_PRICE or GS.rep["sich"] < -10))
-		side.add_child(rh)
-		side.add_child(_button("Гуляти 5 днів (дух +25) · %d тал." % GS.feast_cost(),
-			func(): GS.feast(), GS.gold < GS.feast_cost()))
-		side.add_child(_button("Шовк старшині (+%d%% на раді)" % int(GS.SILK_RADA_BONUS * 100),
-			func(): GS.gift(t), GS.cargo["silk"] <= 0, "Кожен сувій додає голосів на раді (до +30%)"))
-		var reason := GS.rada_reason()
-		var rada_text := "Виставити кандидатуру на раду"
-		if reason == "":
-			rada_text += " (шанс ~%d%%)" % int(GS.rada_chance() * 100)
-		side.add_child(_button(rada_text, _on_rada, reason != "", reason))
-		if reason != "":
-			side.add_child(_label(reason, 13, C_MUTED))
-	else:
-		side.add_child(_button("Піднести шовк (%s +%d)" % [GS.factions[f]["name"], GS.gift_gain(t)],
-			func(): GS.gift(t), GS.cargo["silk"] <= 0, "Дарунок покращує ставлення фракції"))
-
-	if town.has("raid"):
-		var reason := GS.raid_reason(t)
-		var kind := "Морський похід на чайках" if town["raid"] == "sea" else "Кінний набіг"
-		side.add_child(_label("%s · оборона ~%d" % [kind, int(GS.raid_defense(t))], 14, C_MUTED))
-		var rb := _button("Набіг на %s" % town["name_acc"], func(): _on_raid(t), reason != "", reason)
-		rb.add_theme_color_override("font_color", Color("#ffd9a0"))
-		side.add_child(rb)
-		if reason != "":
-			side.add_child(_label(reason, 13, C_BAD))
-
-	if not town.get("recruit", false) and not town.has("raid"):
-		side.add_child(_button("Перепочити 3 дні (дух +8)", func():
-			GS.pass_days(3)
-			GS.morale = mini(100, GS.morale + 8)
-			GS.log_msg("Ватага перепочила.")
-			GS.changed.emit()))
-
-
-func _add_news() -> void:
-	if GS.active_news.is_empty():
+	if bd["level"] == 0:
+		_build_button(id, "Відбудувати" if id == "stavok" else "Збудувати")
 		return
-	_header("Вісті")
-	for n in GS.active_news:
-		var l := _label("%s  (ще %d дн.)" % [n["text"], n["days_left"]], 13, Color("#d9c189"), true)
-		side.add_child(l)
+
+	if b.has("produces"):
+		var rname: String = G.RES[b["produces"]]["name"].to_lower()
+		panel_box.add_child(_live(_rich(""), func():
+			return "Виробляє [b]%.1f %s/год[/b]   ·   готово %d з %d" % [G.building_rate(id), rname, int(G.buildings[id]["ready"]), int(G.ready_cap(id))]))
+		panel_box.add_child(_live(_button("Зібрати", func():
+			var n := G.collect(id)
+			view.float_text(id, ("+%d %s" % [n, rname]) if n > 0 else "Комора повна!")),
+			func(): return "Зібрати", func(): return G.buildings[id]["ready"] < 1.0))
+	if id == "hata":
+		panel_box.add_child(_label("Живе людей: %d з %d" % [G.people.size(), G.housing()], 22))
+	if id == "komora":
+		panel_box.add_child(_label("Місця для кожного добра: %d" % G.storage(), 22))
+	if id == "varta":
+		panel_box.add_child(_live(_label("", 22), func(): return "Оборона хутора: %d (варта + порох до 10)" % int(G.defense())))
+
+	if G.slots(id) > 0:
+		var ws: Array = G.workers(id)
+		panel_box.add_child(_label("Працюють %d з %d:" % [ws.size(), G.slots(id)], 22, C_MUTED))
+		var flow := HFlowContainer.new()
+		flow.add_theme_constant_override("h_separation", 8)
+		flow.add_theme_constant_override("v_separation", 8)
+		for p in ws:
+			var pid: int = int(p["id"])
+			var chip := _button("%s  ×" % p["name"], func(): G.assign(pid, ""))
+			chip.tooltip_text = "Зняти з роботи"
+			flow.add_child(chip)
+		if ws.size() < G.slots(id):
+			flow.add_child(_button("+ Поставити людину", func(): _pick_worker(id)))
+		panel_box.add_child(flow)
+
+	if bd["level"] < 3:
+		_build_button(id, "Покращити до %d" % (bd["level"] + 1))
 
 
-func _add_reputation() -> void:
-	_header("Репутація")
-	for f in GS.factions:
-		var v: int = GS.rep[f]
-		var h := HBoxContainer.new()
-		var name_l := _label(GS.factions[f]["name"], 14, Color(GS.factions[f]["color"]).lightened(0.45))
-		name_l.custom_minimum_size = Vector2(135, 0)
-		h.add_child(name_l)
-		var bar := ProgressBar.new()
-		bar.min_value = -100
-		bar.max_value = 100
-		bar.value = v
-		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(80, 10)
-		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		h.add_child(bar)
-		h.add_child(_label(" %d · %s" % [v, GS.rep_word(v)], 13, C_MUTED))
-		side.add_child(h)
+func _build_button(id: String, verb: String) -> void:
+	var cost := G.build_cost(id)
+	var t := G.fmt_time(G.build_time(id))
+	panel_box.add_child(_live(_button("", func(): G.start_build(id)),
+		func(): return "%s · %d тал. · %s" % [verb, cost, t],
+		func(): return G.build_block_reason(id) != ""))
+	panel_box.add_child(_live(_label("", 20, C_BAD), func(): return G.build_block_reason(id)))
 
 
-func _on_raid(t: String) -> void:
-	var town: Dictionary = GS.towns[t]
+func _pick_worker(id: String) -> void:
 	var choices: Array = []
-	for tac in GS.TACTICS:
-		var tc: String = tac
-		choices.append({
-			"text": "%s · шанс %d%%" % [GS.TACTICS[tac]["name"], int(GS.raid_chance(t, tac) * 100)],
-			"cb": func():
-				var res := GS.do_raid(t, tc)
-				show_dialog("Набіг на %s" % town["name_acc"], res, [{"text": "Далі", "cb": func(): _after_event(func(): pass)}])
-		})
-	choices.append({"text": "Передумати", "cb": func(): pass})
-	var powder_note := ""
-	if GS.armed() < GS.cossacks:
-		powder_note = "\n[color=#8a2f1f]Пороху лише на %d з %d козаків. Повний запас дав би силу ×%.1f.[/color]" % [GS.armed(), GS.cossacks, GS.POWDER_MAX_MULT]
-	show_dialog("Набіг на %s" % town["name_acc"],
-		"Ваша сила: [b]%d[/b] (козаки × дух × порох ×%.1f). Оборона: [b]%d[/b].%s\n\n" % [int(GS.raid_power()), GS.powder_mult(), int(GS.raid_defense(t)), powder_note] +
-		"[b]Штурм:[/b] уся здобич і слава, великі втрати, увесь порох.\n[b]Нічний напад:[/b] менше ризику й здобичі, половина пороху.\n[b]Околиці:[/b] майже напевно, але дрібно.\n\n" +
-		"[color=#6b4a2a]Після вдалого набігу фортеця посилить варту, а її товари подорожчають по всьому краю.[/color]",
-		choices)
+	for p in G.people:
+		if p["away"] or p["job"] == id:
+			continue
+		var pid: int = int(p["id"])
+		var m := G.work_mult(p, id)
+		var where: String = "без роботи" if p["job"] == "" else "зараз: " + G.BUILD[p["job"]]["name"].to_lower()
+		var tr := G.trait_names(p)
+		choices.append({"text": "%s · ×%.1f\n%s · %s" % [p["name"], m, tr, where], "cb": func(): G.assign(pid, id)})
+	choices.append({"text": "Скасувати", "cb": func(): pass})
+	show_dialog("Хто піде: %s" % G.BUILD[id]["name"].to_lower(),
+		"Множник показує, наскільки людина вправна на цій роботі. Риси мають значення.", choices)
 
 
-func _on_rada() -> void:
-	var res := GS.rada()
-	show_dialog("Козацька рада", res, [{"text": "Далі", "cb": func(): _after_event(func(): pass)}])
+# ================= Завдання =================
+
+func _goal_card(box: VBoxContainer, compact: bool) -> void:
+	var g = G.current_goal()
+	if g == null:
+		box.add_child(_title("Усі завдання виконано", 28))
+		box.add_child(_label("Далі хутір і товариство — у твоїх руках.", 22, C_MUTED))
+		return
+	box.add_child(_label("ЗАВДАННЯ", 18, C_MUTED, false))
+	box.add_child(_title(g["title"], 28))
+	var q := _label("«%s»  — старий Сірко" % g["sirko"], 21, Color("#d9c189"))
+	q.add_theme_font_override("font", serif)
+	box.add_child(q)
+	var rw: Dictionary = g.get("reward", {})
+	var parts: Array[String] = []
+	if rw.has("talers"): parts.append("%d тал." % int(rw["talers"]))
+	if rw.has("chervintsi"): parts.append("%d червінців" % int(rw["chervintsi"]))
+	if rw.has("vplyv"): parts.append("вплив +%d" % int(rw["vplyv"]))
+	box.add_child(_live(_label("", 22), func():
+		var pr := G.goal_progress(g)
+		return "Виконано %d / %d    ·    нагорода: %s" % [pr[0], pr[1], ", ".join(parts)]))
+	box.add_child(_live(_button("Забрати нагороду", func(): G.claim_goal()), Callable(), func(): return not G.goal_done()))
+	if compact:
+		box.add_child(_label("Торкнись будівлі, щоб керувати нею.", 19, C_MUTED))
 
 
-func _on_log(text: String) -> void:
-	log_box.append_text(text + "\n")
+func _goals_sheet() -> void:
+	sheet_box.add_child(_title("Завдання", 36))
+	_goal_card(sheet_box, false)
+	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_title("Виконано", 26))
+	for i in G.goal_index:
+		sheet_box.add_child(_label("•  " + G.GOALS[i]["title"], 22, C_MUTED))
+	if G.goal_index == 0:
+		sheet_box.add_child(_label("Поки нічого.", 22, C_MUTED))
+	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_label("Для тестів: кнопка ×1 угорі пришвидшує час (×10, ×60, ×600).", 19, C_MUTED))
+	sheet_box.add_child(_button("Почати гру спочатку", func():
+		show_dialog("Почати спочатку?", "Увесь поступ хутора буде втрачено.", [
+			{"text": "Так, спочатку", "cb": func():
+				G.reset_save()
+				view.selected = ""
+				tab = "khutir"
+				_refresh()},
+			{"text": "Ні", "cb": func(): pass}])))
+
+
+# ================= Люди =================
+
+func _people_sheet() -> void:
+	sheet_box.add_child(_title("Люди хутора: %d з %d" % [G.people.size(), G.housing()], 34))
+	sheet_box.add_child(_live(_rich("", 22), func():
+		var eat := G.home_count() * G.FOOD_PER_PERSON_H
+		var prod := G.building_rate("stavok") + G.building_rate("pole")
+		var col := _hex(C_GOOD) if prod >= eat else _hex(C_BAD)
+		return "Лад: [b]%d[/b] (робота ×%.2f)\nЇжа: їдять [b]%.1f/год[/b], виробляють [color=%s][b]%.1f/год[/b][/color]\nНаймитів: %d, платня %d тал. на добу" % [
+			int(G.lad), G.lad_mult(), eat, col, prod, G.naimyt_count(), int(G.naimyt_count() * G.WAGE_PER_DAY)]))
+	sheet_box.add_child(_live(_button("", func(): G.feast()),
+		func(): return "Влаштувати гуляння (лад +%d) · %d тал., %d меду" % [int(G.FEAST_LAD), G.FEAST_COST_TALERS, G.FEAST_COST_HONEY],
+		func(): return G.feast_reason() != ""))
+	sheet_box.add_child(_live(_label("", 19, C_MUTED), func(): return G.feast_reason()))
+	sheet_box.add_child(HSeparator.new())
+	for p in G.people:
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", _style(Color("#3a2e21"), C_LINE, 10, 18, 14))
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 6)
+		card.add_child(v)
+		var name_l := _title(p["name"], 26, C_TEXT)
+		v.add_child(name_l)
+		var status: String = "у поході" if p["away"] else ("робота: " + G.BUILD[p["job"]]["name"].to_lower() if p["job"] != "" else "без роботи")
+		v.add_child(_label("%s · %s" % [G.kind_name(p["kind"]), status], 20, C_MUTED))
+		for t in p["traits"]:
+			v.add_child(_rich("[b]%s[/b] — %s" % [G.TRAITS[t]["name"], G.TRAITS[t]["desc"]], 20))
+		if p["job"] != "" and not p["away"]:
+			var pid: int = int(p["id"])
+			v.add_child(_button("Зняти з роботи", func(): G.assign(pid, "")))
+		sheet_box.add_child(card)
+
+
+# ================= Мапа =================
+
+func _map_sheet() -> void:
+	sheet_box.add_child(_title("Мапа паланки", 36))
+	var nr = G.next_rank()
+	sheet_box.add_child(_rich("Твоє звання: [b]%s[/b]. Вплив %d%s." % [G.rank_name(), G.vplyv,
+		(", до звання «%s» треба %d" % [nr["name"], int(nr["vplyv"])]) if nr != null else ""], 22))
+
+	# Походи в дорозі
+	if not G.expeditions.is_empty():
+		sheet_box.add_child(HSeparator.new())
+		sheet_box.add_child(_title("У дорозі", 28))
+		for e in G.expeditions:
+			var eid: int = int(e["id"])
+			sheet_box.add_child(_live(_label("", 22), func():
+				var ex = G.expedition_by_id(eid)
+				if ex == null:
+					return "Повернулися."
+				var nm: String = G.PLACES["crimea" if ex["kind"] == "trade" else "pokhid"]["name"]
+				if ex["waiting"]:
+					return "%s: гонець чекає твого рішення!" % nm
+				return "%s: повернуться за %s" % [nm, G.fmt_time(ex["end"] - G.clock)]))
+
+	# Ярмарок
+	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_title(G.PLACES["yarmarok"]["name"], 28))
+	sheet_box.add_child(_label(G.PLACES["yarmarok"]["desc"], 20, C_MUTED))
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 8)
+	for r in G.RES:
+		var rid: String = r
+		var nm := _label(G.RES[r]["name"], 22, C_TEXT, false)
+		nm.custom_minimum_size = Vector2(110, 0)
+		grid.add_child(nm)
+		grid.add_child(_live(_label("", 20, C_MUTED, false), func(): return "є %d · по %s" % [int(G.res[rid]), str(G.sell_price(rid))]))
+		var sb := _button("Продати 10", func(): G.sell(rid, 10))
+		var bb := _button("Купити 10 · %d" % (G.buy_price(rid) * 10), func(): G.buy(rid, 10))
+		for x in [sb, bb]:
+			x.add_theme_font_size_override("font_size", 19)
+			x.custom_minimum_size = Vector2(0, 54)
+		grid.add_child(_live(sb, Callable(), func(): return G.res[rid] < 1.0))
+		grid.add_child(_live(bb, Callable(), func(): return G.talers < G.buy_price(rid) or G.res[rid] >= G.storage()))
+	sheet_box.add_child(grid)
+	sheet_box.add_child(_label("Охочі до роботи (наймит бере %d тал. на добу):" % int(G.WAGE_PER_DAY), 22, C_MUTED))
+	var cands: Array = G.market["candidates"]
+	for i in cands.size():
+		var c: Dictionary = cands[i]
+		var ci: int = i
+		var tr: Array[String] = []
+		for t in c["traits"]:
+			tr.append("%s (%s)" % [G.TRAITS[t]["name"], G.TRAITS[t]["desc"]])
+		sheet_box.add_child(_rich("[b]%s[/b]\n%s" % [c["name"], "; ".join(tr)], 20))
+		sheet_box.add_child(_live(_button("Найняти · %d тал." % G.HIRE_COST, func(): G.hire(ci)), Callable(),
+			func(): return G.talers < G.HIRE_COST or G.free_housing() <= 0))
+	if G.free_housing() <= 0:
+		sheet_box.add_child(_label("У хаті немає місця. Розбудуй хату.", 20, C_BAD))
+	sheet_box.add_child(_live(_button("Покликати інших · 2 червінці", func(): G.reroll_market()), Callable(), func(): return G.chervintsi < 2))
+
+	# Січ
+	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_title(G.PLACES["sich"]["name"], 28))
+	sheet_box.add_child(_label(G.PLACES["sich"]["desc"], 20, C_MUTED))
+	for what in G.DONATE:
+		var w: String = what
+		var amount: int = G.DONATE[w][0]
+		var gain: int = G.DONATE[w][1]
+		var label := ("%d талерів" % amount) if w == "talers" else ("%d %s" % [amount, G.RES[w]["name"].to_lower()])
+		sheet_box.add_child(_live(_button("Внести %s → вплив +%d" % [label, gain], func(): G.donate(w)), Callable(),
+			func(): return (G.talers < amount) if w == "talers" else (G.res[w] < amount)))
+	sheet_box.add_child(_live(_button("Покликати козака на хутір · %d тал." % G.KOZAK_COST, func(): G.call_kozak()), Callable(),
+		func(): return G.talers < G.KOZAK_COST or G.free_housing() <= 0 or G.rank_index() < 1))
+	if G.rank_index() < 1:
+		sheet_box.add_child(_label("Козаки йдуть лише до господарів (вплив 30).", 20, C_MUTED))
+
+	# Торговий валок
+	sheet_box.add_child(HSeparator.new())
+	_expedition_block("trade")
+	sheet_box.add_child(HSeparator.new())
+	_expedition_block("war")
+
+
+func _expedition_block(kind: String) -> void:
+	var pl: Dictionary = G.PLACES["crimea" if kind == "trade" else "pokhid"]
+	sheet_box.add_child(_title(pl["name"], 28))
+	sheet_box.add_child(_label(pl["desc"], 20, C_MUTED))
+	var n_lbl := _live(_label("", 24, C_TEXT, false), func(): return "Людей: %d" % (trade_n if kind == "trade" else war_n))
+	var minus := _button("−", func():
+		if kind == "trade": trade_n = maxi(1, trade_n - 1)
+		else: war_n = maxi(1, war_n - 1)
+		_tick_live())
+	var plus := _button("+", func():
+		if kind == "trade": trade_n = mini(G.people.size(), trade_n + 1)
+		else: war_n = mini(G.people.size(), war_n + 1)
+		_tick_live())
+	minus.custom_minimum_size = Vector2(70, 60)
+	plus.custom_minimum_size = Vector2(70, 60)
+	sheet_box.add_child(_row([minus, n_lbl, plus]))
+	if kind == "trade":
+		sheet_box.add_child(_live(_rich("", 21), func():
+			var cargo := G.trade_cargo(trade_n)
+			if cargo.is_empty():
+				return "Везти нічого: потрібні мед або вовна."
+			var parts: Array[String] = []
+			for r in cargo:
+				parts.append("%s ×%d" % [G.RES[r]["name"].to_lower(), int(cargo[r])])
+			return "Візьмуть: %s (по %d на людину)\nУ Криму дадуть близько [b]%d тал.[/b] (на ярмарку ~%d)" % [
+				", ".join(parts), int(pl["carry"]), G.trade_value(cargo), _local_value(cargo)]))
+	else:
+		sheet_box.add_child(_live(_rich("", 21), func():
+			return "Порох: потрібно [b]%d[/b], є %d. Здобич близько [b]%d тал.[/b] і вплив +%d.\nБез бувалого в загоні гинуть частіше." % [
+				war_n * int(pl["powder_per"]), int(G.res["powder"]), 60 * war_n, 4 * war_n]))
+	sheet_box.add_child(_live(_button("", func(): G.start_expedition(kind, trade_n if kind == "trade" else war_n)),
+		func(): return "Вирушати · %d год" % int(pl["hours"]),
+		func(): return G.expedition_reason(kind, trade_n if kind == "trade" else war_n) != ""))
+	sheet_box.add_child(_live(_label("", 20, C_BAD), func(): return G.expedition_reason(kind, trade_n if kind == "trade" else war_n)))
+
+
+func _local_value(cargo: Dictionary) -> int:
+	var v := 0.0
+	for r in cargo:
+		v += cargo[r] * G.sell_price(r)
+	return int(v)
+
+
+# ================= Діалоги =================
+
+func show_dialog(title: String, text: String, choices: Array) -> void:
+	dlg_title.text = title
+	dlg_text.text = text
+	_clear(dlg_buttons)
+	for ch in choices:
+		var cb: Callable = ch["cb"]
+		var b := _button(ch["text"], func():
+			_hide_dialog()
+			cb.call()
+			_next_popup(), ch.get("disabled", false))
+		b.custom_minimum_size = Vector2(572, 68)
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dlg_buttons.add_child(b)
+	dim.visible = true
+	dlg.visible = true
+	dlg.reset_size()
+	await get_tree().process_frame
+	dlg.reset_size()
+	dlg.position = ((Vector2(W, H) - dlg.size) / 2.0).round()
+
+
+func _hide_dialog() -> void:
+	dim.visible = false
+	dlg.visible = false
+
+
+func _next_popup() -> void:
+	if dlg.visible or G.popups.is_empty():
+		return
+	var p: Dictionary = G.popups.pop_front()
+	match p["type"]:
+		"intro":
+			show_dialog("Лист від старого Сірка",
+				"[i]Сину, коли читатимеш це, мене вже не буде. Зимівник над Самарою тепер твій. Хата ще стоїть, комора теж, а ставок занедбав я на старість, та й поле заросло.\n\nЗі мною лишилися двоє: Остап — рибалка від Бога, і Петро — наймит, ледачий, але незлий. Бережи їх.\n\nВідбудуй хутір, і тебе шануватиме товариство. А що далі — сам побачиш.[/i]\n\n— Сірко",
+				[{"text": "Взятися до роботи", "cb": func(): pass}])
+		"summary":
+			var lines: Array[String] = []
+			lines.append("Минуло [b]%.1f год[/b]." % float(p["hours"]))
+			lines.append("Риба: %+d, зерно: %+d." % [int(p["fish_d"]), int(p["grain_d"])])
+			if int(p["ready"]) > 0:
+				lines.append("Будівлі виробили [b]%d[/b] добра. Збери його!" % int(p["ready"]))
+			show_dialog("Поки тебе не було", "\n".join(lines), [{"text": "Добре", "cb": func(): pass}])
+		"result":
+			show_dialog(p["title"], p["text"], [{"text": "Добре", "cb": func(): pass}])
+		"event":
+			_show_event(p["event"], int(p.get("exp", -1)))
+
+
+func _show_event(event_id: String, exp_id: int) -> void:
+	var ev := G.event_by_id(event_id)
+	var choices: Array = []
+	for i in ev["choices"].size():
+		var ch: Dictionary = ev["choices"][i]
+		var ci: int = i
+		var t: String = ch["text"]
+		var req: Dictionary = ch.get("requires", {})
+		var rp: Array[String] = []
+		if req.has("talers"): rp.append("%d тал." % int(req["talers"]))
+		for r in req.get("res", {}): rp.append("%s ×%d" % [G.RES[r]["name"].to_lower(), int(req["res"][r])])
+		if req.has("housing"): rp.append("місце в хаті")
+		if not rp.is_empty():
+			t += "  [%s]" % ", ".join(rp)
+		if ch.has("chance") or ch.has("vs_defense") or ch.has("vs_war"):
+			t += "  (шанс ~%d%%)" % int(round(G.choice_chance(ch, exp_id) * 100))
+		choices.append({"text": t, "disabled": not G.choice_available(ch), "cb": func():
+			var res := G.resolve(event_id, ci, exp_id)
+			show_dialog(ev["title"], res, [{"text": "Далі", "cb": func(): pass}])})
+	var prefix := ""
+	if exp_id >= 0:
+		prefix = "[color=#6b4a2a]Гонець від загону:[/color]\n\n"
+	show_dialog(ev["title"], prefix + ev["text"], choices)

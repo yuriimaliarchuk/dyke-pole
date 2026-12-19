@@ -1,55 +1,109 @@
 extends Node
-## Швидкий прогін логіки: усі події, набіги, подорож, рада. Запуск: відкрити test_runner.tscn і F6.
+## Прогін логіки хутора без UI. Запуск: відкрити tests/test_runner.tscn і F6 (або headless).
+
+func _check(cond: bool, what: String) -> void:
+	print(("OK   " if cond else "FAIL ") + what)
 
 func _ready() -> void:
-	var main = load("res://scenes/main.tscn").instantiate()
-	add_child(main)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	print("intro: ", main.dlg_title.text)
-	main._hide_dialog()
-	GS.buy("sich", "fish", 20)
-	print("buy fish -> gold=", GS.gold, " fish=", GS.cargo["fish"], " price now=", GS.buy_price("sich", "fish"))
-	print("forecast sich->kafa: ", GS.trip_forecast(GS.travel_days("sich", "kafa"), "kafa"))
-	var n := 0
-	for ev in GS.events:
-		for ch in ev["choices"]:
-			GS.gold = 500; GS.cossacks = 30
-			for g in GS.cargo: GS.cargo[g] = 5
-			GS.resolve_choice(ev, ch)
-			n += 1
-	print("resolved choices: ", n)
-	for nw in GS.news_pool:
-		GS.add_news(nw)
-	print("news active: ", GS.active_news.size(), " kafa silk mult=", GS.news_mult("kafa", "silk"))
-	GS.active_news.clear()
-	for t in ["ochakiv", "kafa", "akkerman", "perekop"]:
-		GS.cossacks = 40; GS.cargo["powder"] = 20; GS.morale = 70
-		print(t, " power=", int(GS.raid_power()), " storm=", snappedf(GS.raid_chance(t, "storm"), 0.01))
-		GS.do_raid(t, "storm")
-		print("  powder left=", GS.cargo["powder"])
-	GS.cargo["silk"] = 3
-	GS.gift("kafa"); GS.gift("sich")
-	print("rep after gifts: ", GS.rep, " rada_support=", GS.rada_support)
-	# подорож взимку без кожухів і солі
-	GS.game_over = false
-	GS.day = 250
-	GS.cossacks = 30; GS.gold = 1000; GS.current_town = "sich"
-	GS.cargo["fish"] = 60; GS.cargo["salt"] = 0; GS.cargo["fur"] = 0
-	print("season: ", GS.season())
-	main._start_travel("kyiv")
-	Engine.time_scale = 10.0
-	var tries := 0
-	while main.traveling and tries < 3000:
-		if main.dlg.visible:
-			for b in main.dlg_buttons.get_children():
-				if not b.disabled:
-					b.pressed.emit(); break
-		await get_tree().process_frame
-		tries += 1
-	print("arrived ", GS.current_town, " trip=", GS.trip, " cossacks=", GS.cossacks, " fish=", GS.cargo["fish"])
-	await get_tree().process_frame
-	GS.slava = 150; GS.gold = 500; GS.current_town = "sich"
-	print("rada chance ", GS.rada_chance())
-	print(GS.rada())
+	G.reset_save()
+	G.popups.clear()
+	G.speed = 0.0  # вимикаємо _process
+	_check(G.people.size() == 3, "старт: 3 людини")
+	G.start_build("stavok")
+	_check(G.buildings["stavok"]["build_until"] > 0.0, "ставок будується")
+	G.advance(3 * 60)
+	_check(G.buildings["stavok"]["level"] == 1, "ставок збудовано")
+	G.claim_goal()
+	for p in G.people:
+		if p["kind"] != "naimyt":
+			G.assign(int(p["id"]), "stavok")
+	_check(G.workers("stavok").size() == 2, "двоє на ставку")
+	G.claim_goal()
+	print("     ставок: %.1f риби/год" % G.building_rate("stavok"))
+	G.advance(3600 * 4)
+	var n := G.collect("stavok")
+	_check(n > 0, "зібрано риби: %d" % n)
+	G.advance(3600 * 3)
+	G.collect("stavok")
+	_check(G.goal_done(), "завдання «30 риби» виконано: %s" % str(G.goal_progress(G.current_goal())))
+	G.claim_goal()
+	G.talers += 200
+	G.start_build("pole")
+	G.advance(15 * 60)
+	G.claim_goal()
+	G.sell("fish", 40)
+	G.res["honey"] = 30; G.sell("honey", 10)
+	_check(G.goal_done(), "вторговано 50: %s" % str(G.goal_progress(G.current_goal())))
+	G.claim_goal()
+	G.hire(0)
+	_check(G.people.size() == 4, "найняли наймита")
+	G.claim_goal()
+	G.talers += 500
+	for i in 6: G.donate("talers")
+	_check(G.rank_index() == 1, "звання: %s (вплив %d)" % [G.rank_name(), G.vplyv])
+	# торговий похід
+	G.res["honey"] = 40; G.res["wool"] = 20
+	print("     валок: ", G.expedition_reason("trade", 2), " cargo=", G.trade_cargo(2))
+	G.start_expedition("trade", 2)
+	_check(G.expeditions.size() == 1, "валок вирушив")
+	var guard := 0
+	while not G.expeditions.is_empty() and guard < 100:
+		G.advance(600)
+		for p in G.popups:
+			if p["type"] == "event":
+				print("     подія в дорозі: ", p["event"], " -> ", G.resolve(p["event"], 0, int(p.get("exp", -1))).left(60))
+		G.popups = G.popups.filter(func(p): return p["type"] != "event")
+		guard += 1
+	_check(G.stats["expeditions"]["trade"] == 1, "валок повернувся, талери=%d" % G.talers)
+	# військовий похід
+	G.res["powder"] = 20
+	G.talers += 300
+	G.call_kozak(); G.call_kozak()
+	var before := G.people.size()
+	print("     похід: ", G.expedition_reason("war", 3))
+	G.start_expedition("war", 3)
+	guard = 0
+	while not G.expeditions.is_empty() and guard < 100:
+		G.advance(900)
+		for p in G.popups:
+			if p["type"] == "event":
+				print("     подія в поході: ", p["event"], " -> ", G.resolve(p["event"], 0, int(p.get("exp", -1))).left(60))
+		G.popups = G.popups.filter(func(p): return p["type"] != "event")
+		guard += 1
+	_check(G.stats["expeditions"]["war"] == 1, "похід завершено, людей %d -> %d, вплив %d" % [before, G.people.size(), G.vplyv])
+	for p in G.popups:
+		if p["type"] == "result":
+			print("     ", p["title"], ": ", p["text"].replace("\n", " | ").left(140))
+	# усі події, усі вибори
+	var cnt := 0
+	for ev in G.EVENTS:
+		for i in ev["choices"].size():
+			G.talers = 500; G.res["honey"] = 20; G.res["fish"] = 20
+			G.resolve(ev["id"], i)
+			cnt += 1
+	_check(cnt >= 40, "розіграно виборів у подіях: %d" % cnt)
+	# голод
+	G.res["fish"] = 0; G.res["grain"] = 0
+	for b in G.buildings: G.buildings[b]["ready"] = 0.0
+	for p in G.people: p["job"] = ""
+	var lad0 := G.lad
+	G.advance(3600 * 5)
+	_check(G.lad < lad0, "голод знижує лад: %.0f -> %.0f" % [lad0, G.lad])
+	# сейв / завантаження / офлайн
+	G.lad = 60.0; G.res["fish"] = 100
+	for p in G.people:
+		if p["kind"] == "hero": G.assign(int(p["id"]), "stavok")
+	G.save_game()
+	var t := G.talers
+	var f := FileAccess.open(G.SAVE_PATH, FileAccess.READ)
+	var d = JSON.parse_string(f.get_as_text()); f.close()
+	d["saved_real"] = float(d["saved_real"]) - 3 * 3600.0
+	f = FileAccess.open(G.SAVE_PATH, FileAccess.WRITE); f.store_string(JSON.stringify(d)); f.close()
+	G.talers = 0
+	_check(G.load_game(), "сейв завантажено")
+	_check(G.talers == t, "талери збереглись: %d" % G.talers)
+	var summ = G.popups.filter(func(p): return p["type"] == "summary")
+	_check(not summ.is_empty(), "офлайн-підсумок: %s" % str(summ[0] if not summ.is_empty() else ""))
+	print("     ставок готово після офлайну: %.1f" % G.buildings["stavok"]["ready"])
+	G.reset_save()
 	get_tree().quit()
