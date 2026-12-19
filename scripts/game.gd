@@ -94,6 +94,9 @@ var kitchen_recipe := "yushka"
 var zahot_mode := "off"
 var _kulish_active := false
 var eating_raw := false          # для UI: люди їдять сировину, бо харчу нема
+var starving := false            # для UI: нема ні харчу, ні сировини
+var unpaid := false              # для UI: наймитам не заплатили
+var lad_history: Array = []      # останні стрибки ладу: [назва, зміна]
 
 var _event_acc := 0.0
 var _save_acc := 0.0
@@ -349,6 +352,7 @@ func _sim(sec: float) -> void:
 		raw = _take_raw(need)
 		need -= raw
 	eating_raw = raw > 0.000001
+	starving = need > 0.000001
 	if need_total > 0.0:
 		if need > 0.000001:
 			lad -= HUNGER_LAD_H * h * (need / need_total)
@@ -364,8 +368,10 @@ func _sim(sec: float) -> void:
 			var pay := int(_wage_acc)
 			if talers >= pay:
 				talers -= pay
+				unpaid = false
 			else:
 				lad -= UNPAID_LAD_H * pay
+				unpaid = true
 			_wage_acc -= pay
 	lad = clampf(lad, 0.0, 100.0)
 
@@ -852,6 +858,7 @@ func feast() -> void:
 	talers -= FEAST_COST_TALERS
 	res["honey"] -= FEAST_COST_HONEY
 	lad = minf(100.0, lad + FEAST_LAD)
+	_note_lad("Гуляння", FEAST_LAD)
 	feast_ready_at = clock + FEAST_COOLDOWN_H * 3600.0
 	log_msg("Хутір гуляв до ранку. Лад піднявся.")
 	changed.emit()
@@ -1199,8 +1206,44 @@ func choice_chance(ch: Dictionary, exp_id: int = -1) -> float:
 	return 1.0
 
 
+var _current_event_title := ""
+
+
+func _note_lad(title: String, v: float) -> void:
+	lad_history.push_front([title, v])
+	if lad_history.size() > 4:
+		lad_history.resize(4)
+
+
+## Пояснення для гравця: що зараз тягне лад угору чи вниз (за годину).
+func lad_explain() -> Array:
+	var out: Array = []   # [текст, добре?]
+	if starving:
+		out.append(["голод: нема ні харчу, ні сировини (−%d/год)" % int(HUNGER_LAD_H), false])
+	elif eating_raw:
+		out.append(["харчу нема, їдять сировину сухом'ятку (−%d/год). Перевір кухню" % int(RAW_EAT_LAD_H), false])
+	if not kitchen_has_raw() and workers("kukhnia").size() > 0:
+		out.append(["кухні нема з чого варити %s: бракує сировини" % RECIPES[kitchen_recipe]["name"].to_lower(), false])
+	elif workers("kukhnia").is_empty():
+		out.append(["на кухні нікого: харч ніхто не варить", false])
+	if unpaid:
+		out.append(["наймитам нема чим платити (−1 за кожен талер боргу)", false])
+	if not starving and not eating_raw:
+		var t := lad_target()
+		if lad < t - 0.5:
+			out.append(["усі ситі: лад повертається до %d (+%.1f/год)" % [int(t), LAD_RECOVERY_H], true])
+		elif lad > t + 0.5:
+			out.append(["після свята лад поволі спадає до %d" % int(t), true])
+		else:
+			out.append(["лад стоїть на звичному рівні %d" % int(t), true])
+	if _kulish_active:
+		out.append(["куліш на кухні: +5 до звичного рівня", true])
+	return out
+
+
 func resolve(event_id: String, choice_i: int, exp_id: int = -1) -> String:
 	var ev := event_by_id(event_id)
+	_current_event_title = ev.get("title", "")
 	var ch: Dictionary = ev["choices"][choice_i]
 	events_seen[event_id] = true
 	var text := ""
@@ -1240,6 +1283,7 @@ func apply_effects(eff: Dictionary, exp_id: int = -1) -> String:
 		var v := float(eff["lad"])
 		lad = clampf(lad + v, 0.0, 100.0)
 		parts.append("лад %+d" % int(v))
+		_note_lad(_current_event_title, v)
 	for r in eff.get("res", {}):
 		var v := float(eff["res"][r])
 		res[r] = clampf(res[r] + v, 0.0, float(storage()))
@@ -1529,8 +1573,15 @@ func _run_zahotivlia(h: float) -> void:
 
 
 ## Для UI: [харчу на год, {сировина: на год}]
+func kitchen_has_raw() -> bool:
+	for r in RECIPES[kitchen_recipe]["in"]:
+		if res[r] + _ready_of(r) < 0.5:
+			return false
+	return true
+
+
 func kitchen_flow() -> Array:
-	var rate := building_rate("kukhnia")
+	var rate := building_rate("kukhnia") if kitchen_has_raw() else 0.0
 	var rec: Dictionary = RECIPES[kitchen_recipe]
 	var ins := {}
 	for r in rec["in"]:

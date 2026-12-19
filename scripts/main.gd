@@ -443,10 +443,11 @@ func _refresh_top() -> void:
 	var nr = G.next_rank()
 	var rank_line := "[b][color=%s]%s[/color][/b]   [color=%s]вплив %d%s[/color]" % [_hex(C_GOLD), G.rank_name(), m, G.vplyv,
 		(" / %d" % int(nr["vplyv"])) if nr != null else ""]
-	var lad_col := _hex(C_BAD) if G.lad < 35 else (_hex(C_GOOD) if G.lad >= 60 else _hex(C_TEXT))
+	var falling := G.starving or G.eating_raw or G.unpaid
+	var lad_col := _hex(C_BAD) if G.lad < 35 or falling else (_hex(C_GOOD) if G.lad >= 60 else _hex(C_TEXT))
 	var kh_col := _hex(C_BAD) if G.eating_raw or G.res["kharch"] < 1.0 else _hex(C_TEXT)
-	var res_line := "[color=%s]Талери[/color] %d  [color=%s]Червінці[/color] %d  [color=%s]Люди[/color] %d/%d  [color=%s]Лад[/color] [color=%s]%d[/color]  [color=%s]Харч[/color] [color=%s]%s[/color]" % [
-		m, G.talers, m, G.chervintsi, m, G.people.size(), G.housing(), m, lad_col, int(G.lad), m, kh_col, _num(G.res["kharch"])]
+	var res_line := "[color=%s]Талери[/color] %d  [color=%s]Червінці[/color] %d  [color=%s]Люди[/color] %d/%d  [color=%s]Лад[/color] [color=%s]%d%s[/color]  [color=%s]Харч[/color] [color=%s]%s[/color]" % [
+		m, G.talers, m, G.chervintsi, m, G.people.size(), G.housing(), m, lad_col, int(G.lad), "↓" if falling else "", m, kh_col, _num(G.res["kharch"])]
 	var r: Dictionary = G.res
 	var store := G.storage()
 	var goods := "[color=%s]Риба[/color] %s  [color=%s]Зерно[/color] %s  [color=%s]Мед[/color] %s  [color=%s]Вовна[/color] %s  [color=%s]Порох[/color] %s  [color=%s]Припаси[/color] %s  [color=%s]/%d[/color]" % [
@@ -517,6 +518,8 @@ func _building_panel(id: String) -> void:
 			var eat := G.home_count() * G.FOOD_PER_PERSON_H
 			var col := _hex(C_GOOD) if f[0] >= eat else _hex(C_BAD)
 			var warn := "\n[color=%s]Харчу нема: люди їдять сировину сухом'ятку, лад падає.[/color]" % _hex(C_BAD) if G.eating_raw else ""
+			if not G.kitchen_has_raw():
+				warn += "\n[color=%s]Нема сировини для рецепту «%s». Обери інший або збери рибу чи зерно.[/color]" % [_hex(C_BAD), G.RECIPES[G.kitchen_recipe]["name"]]
 			return "Варить [color=%s][b]%.1f харчу/год[/b][/color] (їдять %.1f/год), бере %s/год%s" % [col, f[0], eat, " + ".join(parts) if not parts.is_empty() else "—", warn]))
 		var rh := HFlowContainer.new()
 		rh.add_theme_constant_override("h_separation", 8)
@@ -719,8 +722,17 @@ func _people_sheet() -> void:
 		var eat := G.home_count() * G.FOOD_PER_PERSON_H
 		var prod: float = G.kitchen_flow()[0]
 		var col := _hex(C_GOOD) if prod >= eat else _hex(C_BAD)
-		return "Лад: [b]%d[/b] (робота ×%.2f)\nХарч: їдять [b]%.1f/год[/b], кухня варить [color=%s][b]%.1f/год[/b][/color]\nНаймитів: %d, платня %d тал. на добу" % [
-			int(G.lad), G.lad_mult(), eat, col, prod, G.naimyt_count(), int(G.naimyt_count() * G.WAGE_PER_DAY)]))
+		var lines: Array[String] = ["Лад: [b]%d[/b] (робота ×%.2f)" % [int(G.lad), G.lad_mult()]]
+		for e in G.lad_explain():
+			lines.append("[color=%s]• %s[/color]" % [_hex(C_GOOD) if e[1] else _hex(C_BAD), e[0]])
+		if not G.lad_history.is_empty():
+			var hist: Array[String] = []
+			for hh in G.lad_history:
+				hist.append("%s %+d" % [hh[0], int(hh[1])])
+			lines.append("[color=%s]Нещодавно: %s[/color]" % [_hex(C_MUTED), ", ".join(hist)])
+		lines.append("Харч: їдять [b]%.1f/год[/b], кухня варить [color=%s][b]%.1f/год[/b][/color]" % [eat, col, prod])
+		lines.append("Наймитів: %d, платня %d тал. на добу" % [G.naimyt_count(), int(G.naimyt_count() * G.WAGE_PER_DAY)])
+		return "\n".join(lines)))
 	sheet_box.add_child(_live(_button("", func(): G.feast()),
 		func(): return "Влаштувати гуляння (лад +%d) · %d тал., %d меду" % [int(G.FEAST_LAD), G.FEAST_COST_TALERS, G.FEAST_COST_HONEY],
 		func(): return G.feast_reason() != ""))
