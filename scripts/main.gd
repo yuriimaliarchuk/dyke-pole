@@ -556,11 +556,15 @@ func _building_panel(id: String) -> void:
 			if cap <= 0:
 				continue
 			var in_slot: Array = G.workers_in(id, slot)
-			var hdr := "Основні місця %d з %d" % [in_slot.size(), cap] if slot == "base" else "Додаткові місця %d з %d · звідси можна йти в похід" % [in_slot.size(), cap]
+			var hdr := "Основні місця %d з %d · постійні, без настрою й утоми" % [in_slot.size(), cap] if slot == "base" else "Додаткові місця %d з %d · повинність змінами, звідси йдуть у похід" % [in_slot.size(), cap]
 			panel_box.add_child(_label(hdr, 20, C_MUTED))
 			panel_box.add_child(_worker_flow(id, in_slot, slot == "extra" or G.extra_slots(id) == 0))
+			if slot == "extra":
+				panel_box.add_child(_button("Розставити на зміну (найкращі зараз)", func(): G.auto_shift(id)))
 		var notes: Array[String] = []
 		for p in ws:
+			if not G.on_shift(p):
+				continue
 			var bits: Array[String] = []
 			if p["mood"] != "normal":
 				bits.append(G.mood_name(p).to_lower())
@@ -582,7 +586,10 @@ func _worker_flow(id: String, ws: Array, with_add: bool) -> HFlowContainer:
 	for p in ws:
 		var pid: int = int(p["id"])
 		var chip := _button("%s · ×%.1f  ×" % [p["name"].get_slice(" ", 0), G.work_mult(p, id)], func(): G.assign(pid, ""))
-		chip.tooltip_text = "%s, змін поспіль: %d. Натисни, щоб зняти з роботи" % [G.mood_name(p), G.streak_for(p, id)]
+		if G.on_shift(p):
+			chip.tooltip_text = "%s, змін поспіль: %d. Натисни, щоб зняти з роботи" % [G.mood_name(p), G.streak_for(p, id)]
+		else:
+			chip.tooltip_text = "Постійний працівник. Натисни, щоб зняти з роботи"
 		flow.add_child(chip)
 	if with_add and G.workers(id).size() < G.slots(id):
 		flow.add_child(_button("+ Поставити людину", func(): _pick_worker(id)))
@@ -607,15 +614,18 @@ func _pick_worker(id: String) -> void:
 		var m := G.work_mult(p, id)
 		var where: String = "без роботи" if p["job"] == "" else "зараз: " + G.BUILD[p["job"]]["name"].to_lower()
 		var parts: Array[String] = []
+		var to_base := G.slot_for(p, id) == "base"
+		parts.append("на основне" if to_base else "на додаткове")
 		if G.trait_mult(p, id) != 1.0:
 			parts.append("риси ×%.2f" % G.trait_mult(p, id))
-		parts.append("%s ×%.2f" % [G.mood_name(p).to_lower(), G.mood_mult(p)])
-		if G.fatigue_mult(p, id) < 1.0:
-			parts.append("утома ×%.1f" % G.fatigue_mult(p, id))
+		if not to_base:
+			parts.append("%s ×%.2f" % [G.mood_name(p).to_lower(), G.mood_mult(p)])
+			if G.fatigue_mult(p, id) < 1.0:
+				parts.append("утома ×%.1f" % G.fatigue_mult(p, id))
 		choices.append({"text": "%s · разом ×%.1f\n%s · %s" % [p["name"], m, ", ".join(parts), where], "cb": func(): G.assign(pid, id)})
 	choices.append({"text": "Скасувати", "cb": func(): pass})
 	show_dialog("Хто піде: %s" % G.BUILD[id]["name"].to_lower(),
-		"Разом = риси × настрій зміни × утома. Хто кілька змін поспіль на одній роботі, той утомлюється: чергуй людей.", choices)
+		"На основному місці важать лише риси. На додатковому ще й настрій зміни та утома: хто кілька змін поспіль на одній роботі, той утомлюється.", choices)
 
 
 # ================= Завдання =================
@@ -642,7 +652,9 @@ func _goal_card(box: VBoxContainer, compact: bool) -> void:
 	box.add_child(_live(_button("Забрати нагороду", func(): G.claim_goal()), Callable(), func(): return not G.goal_done()))
 	if compact:
 		box.add_child(_live(_label("", 19, C_MUTED), func():
-			return "Нова зміна через %s: настрій людей зміниться, переглянь, хто де працює." % G.fmt_time(G.shift_end - G.clock)))
+			if not G.any_on_shift():
+				return "Торкнись будівлі, щоб керувати нею."
+			return "Нова зміна через %s: на додаткових місцях зміниться настрій." % G.fmt_time(G.shift_end - G.clock)))
 
 
 func _goals_sheet() -> void:
@@ -731,7 +743,9 @@ func _people_sheet() -> void:
 			sheet_box.add_child(card)
 			continue
 		v.add_child(_label("%s · %s" % [G.kind_name(p["kind"]), status], 20, C_MUTED))
-		if not p["away"]:
+		if not p["away"] and p["job"] != "" and not G.on_shift(p):
+			v.add_child(_label("Постійний працівник: без настрою дня й утоми", 20, C_MUTED))
+		if not p["away"] and (p["job"] == "" or G.on_shift(p)):
 			var md: Dictionary = G.MOODS[p["mood"]]
 			var mood_col := _hex(C_GOOD) if float(md["mult"]) > 1.0 else (_hex(C_BAD) if float(md["mult"]) < 1.0 else _hex(C_TEXT))
 			var line := "Цієї зміни: [color=%s][b]%s[/b][/color]" % [mood_col, md["name"]]

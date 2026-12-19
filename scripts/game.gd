@@ -545,8 +545,60 @@ func fatigue_mult(p: Dictionary, b: String) -> float:
 	return float(FATIGUE[mini(streak_for(p, b), FATIGUE.size() - 1)])
 
 
+## На яке місце потрапить людина в будівлі b: де вже стоїть, або куди її поставить assign().
+func slot_for(p: Dictionary, b: String) -> String:
+	if p["job"] == b and p.get("slot", "") != "":
+		return p["slot"]
+	var bases := workers_in(b, "base")
+	if bases.size() < base_slots(b):
+		return "base"
+	for x in bases:
+		if trait_mult(p, b) > trait_mult(x, b):
+			return "base"
+	return "extra"
+
+
+## Основні місця — постійні працівники: лише риси. Додаткові — повинність: риси × настрій × утома.
 func work_mult(p: Dictionary, b: String) -> float:
+	if slot_for(p, b) == "base":
+		return trait_mult(p, b)
 	return trait_mult(p, b) * mood_mult(p) * fatigue_mult(p, b)
+
+
+func on_shift(p: Dictionary) -> bool:
+	return p["job"] != "" and p.get("slot", "") == "extra"
+
+
+func any_on_shift() -> bool:
+	for p in people:
+		if on_shift(p) and not p["away"]:
+			return true
+	return false
+
+
+## «Розставити на зміну»: на додаткові місця будівлі ставимо тих, у кого зараз найкращий множник.
+## Беремо людей без роботи та тих, хто вже стоїть на додаткових місцях цієї будівлі.
+func auto_shift(b: String) -> void:
+	if extra_slots(b) <= 0:
+		return
+	for p in workers_in(b, "extra"):
+		p["job"] = ""
+		p["slot"] = ""
+	var cand: Array = people.filter(func(p): return not p["away"] and p["kind"] != "vorozhka" and p["job"] == "")
+	cand.sort_custom(func(a, c):
+		return trait_mult(a, b) * mood_mult(a) * fatigue_mult(a, b) > trait_mult(c, b) * mood_mult(c) * fatigue_mult(c, b))
+	var free_n := extra_slots(b)
+	for p in cand:
+		if free_n <= 0:
+			break
+		if float(MOODS[p["mood"]]["mult"]) <= 0.0:
+			continue
+		p["job"] = b
+		p["slot"] = "extra"
+		free_n -= 1
+	_normalize_slots(b)
+	log_msg("%s: розставили на зміну." % BUILD[b]["name"])
+	changed.emit()
 
 
 func _new_shift() -> void:
@@ -559,14 +611,16 @@ func _new_shift() -> void:
 		if p["away"]:
 			continue
 		var rested: bool = p["job"] == ""
-		if rested:
+		if rested or p.get("slot", "") == "base":
+			# постійні працівники не втомлюються й не мають настрою дня
 			p["streak"] = 0
 			p["last_job"] = ""
 		else:
 			p["streak"] = streak_for(p, p["job"])
 			p["last_job"] = p["job"]
-		p["mood"] = _roll_mood(p, rested, spivak)
-	log_msg("Нова зміна: у людей новий настрій.")
+		p["mood"] = "normal" if p.get("slot", "") == "base" and not rested else _roll_mood(p, rested, spivak)
+	if any_on_shift():
+		log_msg("Нова зміна: у людей на додаткових місцях новий настрій.")
 	changed.emit()
 
 
@@ -641,24 +695,19 @@ func workers_in(b: String, slot: String) -> Array:
 	return workers(b).filter(func(p): return p.get("slot", "base") == slot)
 
 
-## Основні місця заповнюються першими; якщо основне звільнилось, туди переходить хтось із додаткових.
+## Основні місця займають найвправніші за рисами; решта — на додаткових (повинність змінами).
 func _normalize_slots(b: String) -> void:
 	var ws := workers(b)
-	var base_n := 0
-	for p in ws:
-		if p.get("slot", "") == "base":
-			base_n += 1
-	for p in ws:
-		if not p.has("slot") or p["slot"] == "":
-			p["slot"] = "extra"
-	for p in ws:
-		if base_n < base_slots(b) and p["slot"] == "extra":
-			p["slot"] = "base"
-			base_n += 1
-	for p in ws:
-		if base_n > base_slots(b) and p["slot"] == "base":
-			p["slot"] = "extra"
-			base_n -= 1
+	ws.sort_custom(func(x, y): return trait_mult(x, b) > trait_mult(y, b))
+	var nb := base_slots(b)
+	for i in ws.size():
+		var p: Dictionary = ws[i]
+		var new_slot := "base" if i < nb else "extra"
+		if p.get("slot", "") != new_slot:
+			p["slot"] = new_slot
+			if new_slot == "base":
+				p["streak"] = 0
+				p["mood"] = "normal"
 
 
 func assign(pid: int, b: String) -> void:
@@ -671,7 +720,8 @@ func assign(pid: int, b: String) -> void:
 	p["job"] = b
 	p["slot"] = ""
 	if b != "":
-		p["slot"] = "base" if workers_in(b, "base").filter(func(x): return x != p).size() < base_slots(b) else "extra"
+		p["slot"] = "extra"
+		_normalize_slots(b)
 	if old != "" and old != b:
 		_normalize_slots(old)
 	changed.emit()

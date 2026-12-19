@@ -171,12 +171,24 @@ func _ready() -> void:
 	G.advance(G.SHIFT_H * 3600 + 10)
 	_check(G.shift_no == sn + 1, "нова зміна: №%d" % G.shift_no)
 	var moods := {}
-	for i in 12:
+	G.assign(int(G.people[1]["id"]), "stavok")
+	for i in 20:
 		G.advance(G.SHIFT_H * 3600)
 		for p in G.people: moods[p["mood"]] = true
 	_check(moods.size() >= 3, "настрої трапляються різні: %s" % str(moods.keys()))
-	_check(hero["streak"] >= 5 and G.fatigue_mult(hero, "stavok") < 1.0, "утома героя: змін поспіль %d, ×%.1f" % [hero["streak"], G.fatigue_mult(hero, "stavok")])
+	G.assign(int(G.people[1]["id"]), "")
+	_check(hero["slot"] == "base" and hero["streak"] == 0 and G.work_mult(hero, "stavok") == G.trait_mult(hero, "stavok"), "основне місце: без утоми й настрою (×%.2f)" % G.work_mult(hero, "stavok"))
+	var ost = G.people[1]
+	G.assign(int(ost["id"]), "stavok")
+	_check(ost["slot"] == "base" and hero["slot"] == "extra", "рибалка займає основне місце, господар переходить на додаткове")
+	G.assign(int(ost["id"]), ""); G.assign(int(hero["id"]), "stavok"); G.assign(int(ost["id"]), "stavok")
+	ost = hero
+	for i in 6: G.advance(G.SHIFT_H * 3600)
+	_check(ost["streak"] >= 5 and G.fatigue_mult(ost, "stavok") < 1.0, "додаткове місце втомлює: змін %d, ×%.1f" % [ost["streak"], G.fatigue_mult(ost, "stavok")])
 	_check(G.fatigue_mult(hero, "pole") == 1.0, "інша робота без утоми")
+	G.assign(int(G.people[2]["id"]), "")
+	G.auto_shift("stavok")
+	_check(G.workers_in("stavok", "extra").size() == 1, "«Розставити на зміну» заповнює додаткові місця")
 	G.assign(int(hero["id"]), ""); G.advance(G.SHIFT_H * 3600)
 	_check(hero["streak"] == 0, "відпочив: утома скинута, настрій %s" % hero["mood"])
 	# події під час гри
