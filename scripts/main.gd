@@ -277,6 +277,7 @@ func _build() -> void:
 	dlg_buttons = VBoxContainer.new()
 	dlg_buttons.add_theme_constant_override("separation", 10)
 	dv.add_child(dlg_buttons)
+	move_child(speed_btn, get_child_count() - 1)   # кнопка швидкості завжди зверху, навіть над діалогом
 
 
 # ================= Хелпери =================
@@ -917,6 +918,12 @@ func _show_event(event_id: String, exp_id: int) -> void:
 		choices.append({"text": t, "disabled": not G.choice_available(ch), "cb": func():
 			var res := G.resolve(event_id, ci, exp_id)
 			show_dialog(ev["title"], res, [{"text": "Далі", "cb": func(): pass}])})
+	if choices.all(func(c): return c["disabled"]):
+		choices.append({"text": "Нічого не вдієш", "disabled": false, "cb": func():
+			G.events_seen[event_id] = true
+			var e = G.expedition_by_id(exp_id)
+			if e != null:
+				e["waiting"] = false})
 	var prefix := ""
 	if exp_id >= 0:
 		prefix = "[color=#6b4a2a]Гонець від загону:[/color]\n\n"

@@ -32,7 +32,7 @@ const DONATE := {"talers": [50, 5], "powder": [5, 4], "honey": [5, 3]}   # [кі
 const SAVE_PATH := "user://khutir_save.json"
 const SHIFT_H := 4.0                # довжина зміни (повинності)
 const FATIGUE := [1.0, 1.0, 1.0, 0.9, 0.8, 0.7]   # за кількістю змін поспіль на одній роботі
-const EVENT_ONLINE_MIN := [20.0, 40.0]  # хвилини ігрового часу між подіями під час гри
+const EVENT_ONLINE_MIN := [20.0, 40.0]  # хвилини РЕАЛЬНОГО часу між подіями під час гри
 const FIRST_EVENT_MIN := 6.0
 const SEASON_H := 168.0             # сезон = тиждень реального часу
 const SEASON_NAMES := ["Весна", "Літо", "Осінь", "Зима"]
@@ -251,10 +251,27 @@ func catch_up(seconds: float) -> void:
 
 func _process(delta: float) -> void:
 	advance(delta * speed)
+	tick_events(delta)
 	_save_acc += delta
 	if _save_acc > 15.0:
 		_save_acc = 0.0
 		save_game()
+
+
+## Події під час гри рахуються в РЕАЛЬНОМУ часі, тож прискорення не засипає подіями.
+## Нова подія не з'являється, поки попередня ще чекає в черзі.
+func tick_events(real_sec: float) -> void:
+	event_timer -= real_sec
+	if event_timer > 0.0:
+		return
+	event_timer = randf_range(EVENT_ONLINE_MIN[0], EVENT_ONLINE_MIN[1]) * 60.0
+	for p in popups:
+		if p["type"] == "event":
+			return
+	var ev := pick_event("khutir")
+	if not ev.is_empty():
+		popups.append({"type": "event", "event": ev["id"]})
+		popup_ready.emit()
 
 
 func advance(seconds: float) -> void:
@@ -341,20 +358,6 @@ func _sim(sec: float) -> void:
 		shift_end += SHIFT_H * 3600.0
 		_new_shift()
 
-	# Події під час гри
-	if not _offline:
-		event_timer -= sec
-		if event_timer <= 0.0:
-			var busy := false
-			for p in popups:
-				if p["type"] == "event":
-					busy = true
-			if not busy:
-				var ev := pick_event("khutir")
-				if not ev.is_empty():
-					popups.append({"type": "event", "event": ev["id"]})
-					popup_ready.emit()
-			event_timer = randf_range(EVENT_ONLINE_MIN[0], EVENT_ONLINE_MIN[1]) * 60.0
 
 	# Щогодинні речі
 	_event_acc += h

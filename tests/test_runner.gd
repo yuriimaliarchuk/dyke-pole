@@ -159,8 +159,17 @@ func _ready() -> void:
 	_check(hero["streak"] == 0, "відпочив: утома скинута, настрій %s" % hero["mood"])
 	# події під час гри
 	G.reset_save(); G.popups.clear()
-	G.advance(7 * 60)
-	_check(G.popups.any(func(p): return p["type"] == "event"), "перша подія через кілька хвилин")
+	G.advance(3600 * 5)
+	_check(not G.popups.any(func(p): return p["type"] == "event"), "прискорений час не засипає подіями")
+	G.tick_events(7 * 60)
+	_check(G.popups.any(func(p): return p["type"] == "event"), "перша подія через кілька хвилин реального часу")
+	G.tick_events(7 * 60); G.tick_events(45 * 60)
+	_check(G.popups.filter(func(p): return p["type"] == "event").size() == 1, "поки подія чекає, нова не з'являється")
+	var stuck := []
+	for e in G.EVENTS:
+		if not e["choices"].any(func(c): return not c.has("requires")):
+			stuck.append(e["id"])
+	_check(stuck.is_empty(), "у кожної події є вибір без умов: %s" % str(stuck))
 	# великі справи
 	G.vplyv = 300
 	var d0: Dictionary = G.DEEDS[5]
