@@ -1,0 +1,6 @@
+{
+  "sich":    {"name": "Січ",                "color": "#d4a52a"},
+  "rp":      {"name": "Річ Посполита",      "color": "#b8352b"},
+  "crimea":  {"name": "Кримське ханство",   "color": "#3f8f4e"},
+  "ottoman": {"name": "Османська імперія",  "color": "#1f7a7a"}
+}
