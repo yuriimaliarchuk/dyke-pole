@@ -101,9 +101,36 @@ func _ready() -> void:
 	f = FileAccess.open(G.SAVE_PATH, FileAccess.WRITE); f.store_string(JSON.stringify(d)); f.close()
 	G.talers = 0
 	_check(G.load_game(), "сейв завантажено")
-	_check(G.talers == t, "талери збереглись: %d" % G.talers)
+	_check(G.talers >= t - 3, "талери збереглись (мінус платня за офлайн): %d" % G.talers)
 	var summ = G.popups.filter(func(p): return p["type"] == "summary")
 	_check(not summ.is_empty(), "офлайн-підсумок: %s" % str(summ[0] if not summ.is_empty() else ""))
 	print("     ставок готово після офлайну: %.1f" % G.buildings["stavok"]["ready"])
+	# зміни, настрій, утома
+	G.reset_save(); G.popups.clear()
+	G.start_build("stavok"); G.advance(200)
+	var hero = G.people[0]
+	G.assign(int(hero["id"]), "stavok")
+	var sn := G.shift_no
+	G.advance(G.SHIFT_H * 3600 + 10)
+	_check(G.shift_no == sn + 1, "нова зміна: №%d" % G.shift_no)
+	var moods := {}
+	for i in 12:
+		G.advance(G.SHIFT_H * 3600)
+		for p in G.people: moods[p["mood"]] = true
+	_check(moods.size() >= 3, "настрої трапляються різні: %s" % str(moods.keys()))
+	_check(hero["streak"] >= 5 and G.fatigue_mult(hero, "stavok") < 1.0, "утома героя: змін поспіль %d, ×%.1f" % [hero["streak"], G.fatigue_mult(hero, "stavok")])
+	_check(G.fatigue_mult(hero, "pole") == 1.0, "інша робота без утоми")
+	G.assign(int(hero["id"]), ""); G.advance(G.SHIFT_H * 3600)
+	_check(hero["streak"] == 0, "відпочив: утома скинута, настрій %s" % hero["mood"])
+	# події під час гри
+	G.reset_save(); G.popups.clear()
+	G.advance(7 * 60)
+	_check(G.popups.any(func(p): return p["type"] == "event"), "перша подія через кілька хвилин")
+	# великі справи
+	G.vplyv = 300
+	var d0: Dictionary = G.DEEDS[5]
+	_check(G.deed_done(d0), "велика справа «%s» виконана" % d0["title"])
+	G.claim_deed(d0["id"])
+	_check(G.deeds_claimed.has(d0["id"]), "нагорода за справу отримана, червінці %d" % G.chervintsi)
 	G.reset_save()
 	get_tree().quit()

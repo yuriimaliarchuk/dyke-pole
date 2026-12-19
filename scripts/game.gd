@@ -19,7 +19,6 @@ const LAD_BASE := 60.0
 const LAD_RECOVERY_H := 0.5
 const HUNGER_LAD_H := 3.0
 const UNPAID_LAD_H := 1.0
-const EVENT_CHANCE_H := 0.08        # шанс події на хуторі щогодини
 const OFFLINE_CAP_H := 12.0
 const HIRE_COST := 20
 const KOZAK_COST := 60
@@ -31,6 +30,10 @@ const FEAST_LAD := 20.0
 const FEAST_COOLDOWN_H := 12.0
 const DONATE := {"talers": [50, 5], "powder": [5, 4], "honey": [5, 3]}   # [кількість, вплив]
 const SAVE_PATH := "user://khutir_save.json"
+const SHIFT_H := 4.0                # довжина зміни (повинності)
+const FATIGUE := [1.0, 1.0, 1.0, 0.9, 0.8, 0.7]   # за кількістю змін поспіль на одній роботі
+const EVENT_ONLINE_MIN := [20.0, 40.0]  # хвилини ігрового часу між подіями під час гри
+const FIRST_EVENT_MIN := 6.0
 
 # --- Дані ---
 var RES: Dictionary = {}
@@ -41,6 +44,8 @@ var PLACES: Dictionary = {}
 var RANKS: Array = []
 var EVENTS: Array = []
 var GOALS: Array = []
+var MOODS: Dictionary = {}
+var DEEDS: Array = []
 
 # --- Стан ---
 var clock := 0.0                 # ігровий час, секунди
@@ -60,6 +65,10 @@ var feast_ready_at := 0.0
 var events_seen: Dictionary = {}
 var popups: Array = []           # черга: {type: "event"/"summary"/"expedition_done", ...}
 var next_id := 1
+var shift_end := 0.0
+var shift_no := 1
+var deeds_claimed: Dictionary = {}
+var event_timer := 0.0
 
 var _event_acc := 0.0
 var _save_acc := 0.0
@@ -77,6 +86,8 @@ func _ready() -> void:
 	RANKS = _load_json("res://data/ranks.json")
 	EVENTS = _load_json("res://data/events.json")
 	GOALS = _load_json("res://data/goals.json")
+	MOODS = _load_json("res://data/moods.json")
+	DEEDS = _load_json("res://data/deeds.json")
 	if not load_game():
 		new_game()
 
@@ -122,6 +133,10 @@ func new_game() -> void:
 	_refresh_market()
 	feast_ready_at = 0.0
 	events_seen = {}
+	shift_end = clock + SHIFT_H * 3600.0
+	shift_no = 1
+	deeds_claimed = {}
+	event_timer = FIRST_EVENT_MIN * 60.0
 	popups = []
 	popups.append({"type": "intro"})
 	changed.emit()
@@ -135,6 +150,7 @@ func save_game() -> void:
 		"res": res, "buildings": buildings, "people": people, "expeditions": expeditions,
 		"goal_index": goal_index, "stats": stats, "market": market, "feast_ready_at": feast_ready_at,
 		"events_seen": events_seen, "next_id": next_id,
+		"shift_end": shift_end, "shift_no": shift_no, "deeds_claimed": deeds_claimed, "event_timer": event_timer,
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
@@ -153,6 +169,12 @@ func load_game() -> bool:
 	res = d["res"]; buildings = d["buildings"]; people = d["people"]; expeditions = d["expeditions"]
 	goal_index = int(d["goal_index"]); stats = d["stats"]; market = d["market"]
 	feast_ready_at = d["feast_ready_at"]; events_seen = d["events_seen"]; next_id = int(d["next_id"])
+	shift_end = d.get("shift_end", clock + SHIFT_H * 3600.0); shift_no = int(d.get("shift_no", 1))
+	deeds_claimed = d.get("deeds_claimed", {}); event_timer = d.get("event_timer", FIRST_EVENT_MIN * 60.0)
+	for p in people:
+		for k in ["mood", "last_job"]:
+			if not p.has(k): p[k] = "normal" if k == "mood" else ""
+		p["streak"] = int(p.get("streak", 0))
 	for b in buildings:
 		buildings[b]["level"] = int(buildings[b]["level"])
 		buildings[b]["build_to"] = int(buildings[b]["build_to"])
@@ -183,6 +205,13 @@ func catch_up(seconds: float) -> void:
 	_offline_events = 0
 	advance(seconds)
 	_offline = false
+	var n_ev := 0
+	if seconds >= 1800.0: n_ev = 1
+	if seconds >= 6.0 * 3600.0: n_ev = 2
+	for i in n_ev:
+		var ev := pick_event("khutir")
+		if not ev.is_empty():
+			popups.append({"type": "event", "event": ev["id"]})
 	var ready_after := 0.0
 	for b in buildings:
 		ready_after += buildings[b]["ready"]
@@ -267,6 +296,26 @@ func _sim(sec: float) -> void:
 		if not e["waiting"] and clock >= e["end"]:
 			_finish_expedition(e)
 
+	# Зміна
+	while clock >= shift_end:
+		shift_end += SHIFT_H * 3600.0
+		_new_shift()
+
+	# Події під час гри
+	if not _offline:
+		event_timer -= sec
+		if event_timer <= 0.0:
+			var busy := false
+			for p in popups:
+				if p["type"] == "event":
+					busy = true
+			if not busy:
+				var ev := pick_event("khutir")
+				if not ev.is_empty():
+					popups.append({"type": "event", "event": ev["id"]})
+					popup_ready.emit()
+			event_timer = randf_range(EVENT_ONLINE_MIN[0], EVENT_ONLINE_MIN[1]) * 60.0
+
 	# Щогодинні речі
 	_event_acc += h
 	while _event_acc >= 1.0:
@@ -287,17 +336,6 @@ func _hourly() -> void:
 	if clock >= market["refresh_at"]:
 		_refresh_market()
 		changed.emit()
-	var chance := EVENT_CHANCE_H
-	if _offline:
-		if _offline_events >= 2:
-			chance = 0.0
-	if randf() < chance:
-		var ev := pick_event("khutir")
-		if not ev.is_empty():
-			if _offline:
-				_offline_events += 1
-			popups.append({"type": "event", "event": ev["id"]})
-			popup_ready.emit()
 
 
 func _pick_leaver() -> Variant:
@@ -326,7 +364,7 @@ static func fmt_time(sec: float) -> String:
 
 func _add_person(p: Dictionary) -> Dictionary:
 	var person := {"id": next_id, "name": p.get("name", _random_name()), "traits": p.get("traits", []),
-		"kind": p.get("kind", "naimyt"), "job": "", "away": false}
+		"kind": p.get("kind", "naimyt"), "job": "", "away": false, "mood": "normal", "streak": 0, "last_job": ""}
 	next_id += 1
 	people.append(person)
 	return person
@@ -402,12 +440,79 @@ func kind_name(k: String) -> String:
 	return {"hero": "господар", "kozak": "козак", "naimyt": "наймит"}.get(k, k)
 
 
-func work_mult(p: Dictionary, b: String) -> float:
+func trait_mult(p: Dictionary, b: String) -> float:
 	var m := 1.0
 	for t in p["traits"]:
 		var w: Dictionary = TRAITS[t].get("work", {})
 		m *= float(w.get(b, 1.0)) * float(w.get("all", 1.0))
 	return m
+
+
+func mood_mult(p: Dictionary) -> float:
+	return float(MOODS[p.get("mood", "normal")]["mult"])
+
+
+## Скільки змін поспіль людина відпрацює на цій роботі, якщо поставити її туди зараз.
+func streak_for(p: Dictionary, b: String) -> int:
+	if b == "":
+		return 0
+	return int(p.get("streak", 0)) + 1 if b == p.get("last_job", "") else 1
+
+
+func fatigue_mult(p: Dictionary, b: String) -> float:
+	return float(FATIGUE[mini(streak_for(p, b), FATIGUE.size() - 1)])
+
+
+func work_mult(p: Dictionary, b: String) -> float:
+	return trait_mult(p, b) * mood_mult(p) * fatigue_mult(p, b)
+
+
+func _new_shift() -> void:
+	shift_no += 1
+	var spivak := false
+	for p in people:
+		if "spivak" in p["traits"] and not p["away"]:
+			spivak = true
+	for p in people:
+		if p["away"]:
+			continue
+		var rested: bool = p["job"] == ""
+		if rested:
+			p["streak"] = 0
+			p["last_job"] = ""
+		else:
+			p["streak"] = streak_for(p, p["job"])
+			p["last_job"] = p["job"]
+		p["mood"] = _roll_mood(p, rested, spivak)
+	log_msg("Нова зміна: у людей новий настрій.")
+	changed.emit()
+
+
+func _roll_mood(p: Dictionary, rested: bool, spivak: bool) -> String:
+	if rested and randf() < 0.6:
+		return "rested"
+	var total := 0.0
+	var w := {}
+	for m in MOODS:
+		var x := float(MOODS[m]["weight"])
+		if m == "hangover" and "pyiak" in p["traits"]:
+			x += 4.0
+		if m == "inspired" and spivak:
+			x += 2.0
+		if m == "homesick" and "spivak" in p["traits"]:
+			x = 0.0
+		w[m] = x
+		total += x
+	var r := randf() * total
+	for m in w:
+		r -= w[m]
+		if r <= 0.0:
+			return m
+	return "normal"
+
+
+func mood_name(p: Dictionary) -> String:
+	return MOODS[p.get("mood", "normal")]["name"]
 
 
 func lad_target() -> float:
@@ -1021,3 +1126,42 @@ func claim_goal() -> void:
 	goal_index += 1
 	log_msg("Завдання виконано: %s." % g["title"])
 	changed.emit()
+
+
+# ================= Великі справи =================
+
+func deed_progress(d: Dictionary) -> Array:
+	if d["type"] == "built_count":
+		var n := 0
+		for b in buildings:
+			if int(buildings[b]["level"]) >= int(d["level"]):
+				n += 1
+		return [mini(n, int(d["count"])), int(d["count"])]
+	return goal_progress(d)
+
+
+func deed_done(d: Dictionary) -> bool:
+	var pr := deed_progress(d)
+	return pr[0] >= pr[1]
+
+
+func claim_deed(id: String) -> void:
+	for d in DEEDS:
+		if d["id"] == id and deed_done(d) and not deeds_claimed.has(id):
+			deeds_claimed[id] = true
+			var rw: Dictionary = d.get("reward", {})
+			talers += int(rw.get("talers", 0))
+			chervintsi += int(rw.get("chervintsi", 0))
+			vplyv += int(rw.get("vplyv", 0))
+			log_msg("Велику справу звершено: %s!" % d["title"])
+			popups.append({"type": "result", "title": "Велику справу звершено", "text": "[b]%s[/b]\n\n%s" % [d["title"], d["desc"]]})
+			popup_ready.emit()
+			changed.emit()
+
+
+func deeds_ready() -> int:
+	var n := 0
+	for d in DEEDS:
+		if deed_done(d) and not deeds_claimed.has(d["id"]):
+			n += 1
+	return n

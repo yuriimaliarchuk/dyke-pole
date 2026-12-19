@@ -16,6 +16,10 @@ var font: Font
 var _ground: Texture2D
 var _icons := {}
 var _floaters: Array = []   # {pos, text, t}
+var _particles: Array = []  # {pos, vel, col, t}
+var _bounce := {}           # id -> час від тапу
+const RES_COL := {"fish": Color("#b9c7cc"), "grain": Color("#e8c25a"), "honey": Color("#e09a2a"),
+	"wool": Color("#f4efe4"), "powder": Color("#4a4642")}
 
 
 func _ready() -> void:
@@ -31,7 +35,32 @@ func _process(delta: float) -> void:
 	for f in _floaters:
 		f["t"] += delta
 	_floaters = _floaters.filter(func(f): return f["t"] < 1.2)
+	for p in _particles:
+		p["t"] += delta
+		p["vel"] += Vector2(0, 900) * delta
+		p["pos"] += p["vel"] * delta
+	_particles = _particles.filter(func(p): return p["t"] < 0.9)
+	for k in _bounce.keys():
+		_bounce[k] += delta
+		if _bounce[k] > 0.4:
+			_bounce.erase(k)
 	queue_redraw()
+
+
+## Ефект збору: число, що злітає, бризки добра, підскок будівлі, вібрація на телефоні.
+func collect_fx(id: String, n: int) -> void:
+	if n <= 0:
+		float_text(id, "Комора повна!")
+		Input.vibrate_handheld(120)
+		return
+	var r: String = G.BUILD[id]["produces"]
+	float_text(id, "+%d %s" % [n, G.RES[r]["name"].to_lower()])
+	_bounce[id] = 0.0
+	var origin: Vector2 = PLOTS[id] + Vector2(0, -92)
+	for i in mini(14, 4 + n / 4):
+		var a := randf_range(-PI * 0.9, -PI * 0.1)
+		_particles.append({"pos": origin, "vel": Vector2(cos(a), sin(a)) * randf_range(220, 420), "col": RES_COL.get(r, Color.WHITE), "t": 0.0})
+	Input.vibrate_handheld(35)
 
 
 func float_text(id: String, text: String) -> void:
@@ -58,7 +87,11 @@ func _draw() -> void:
 			draw_arc(Vector2.ZERO, 84.0, 0, TAU, 64, Color("#b8862a"), 5.0, true)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		var mod := Color(1, 1, 1, 0.45) if locked else Color.WHITE
-		draw_texture_rect(_icons_for_draw(id), Rect2(p - Vector2(ICON / 2, ICON * 0.63), Vector2(ICON, ICON)), false, mod)
+		var sc := 1.0
+		if _bounce.has(id):
+			sc = 1.0 + 0.12 * sin(_bounce[id] / 0.4 * PI)
+		var isz := Vector2(ICON, ICON) * Vector2(1.0 / sc, sc)
+		draw_texture_rect(_icons_for_draw(id), Rect2(p + Vector2(-isz.x / 2, ICON * 0.37 - isz.y), isz), false, mod)
 
 		# підпис
 		var bname: String = G.BUILD[id]["name"]
@@ -85,6 +118,10 @@ func _draw() -> void:
 			elif w == 0:
 				_badge(p + Vector2(0, -78), "нікого на роботі", Color("#7a3b2a"), Color("#fff1d2"))
 
+	for pt in _particles:
+		var pa: float = 1.0 - pt["t"] / 0.9
+		draw_circle(pt["pos"], 7.0, Color(INK, pa))
+		draw_circle(pt["pos"], 5.5, Color(pt["col"], pa))
 	for f in _floaters:
 		var a: float = 1.0 - f["t"] / 1.2
 		_label(f["text"], f["pos"] - Vector2(0, f["t"] * 60.0), 28, Color(0.15, 0.35, 0.12, a))
@@ -142,11 +179,7 @@ func _gui_input(event: InputEvent) -> void:
 	# спершу бульбашки (вони над будівлями)
 	for id in PLOTS:
 		if (PLOTS[id] + Vector2(0, -92)).distance_to(pos) < 50 and G.buildings[id]["ready"] >= 1.0:
-			var n := G.collect(id)
-			if n > 0:
-				float_text(id, "+%d %s" % [n, G.RES[G.BUILD[id]["produces"]]["name"].to_lower()])
-			else:
-				float_text(id, "Комора повна!")
+			collect_fx(id, G.collect(id))
 			selected = id
 			building_tapped.emit(id)
 			return

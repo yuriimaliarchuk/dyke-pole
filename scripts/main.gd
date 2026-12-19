@@ -41,7 +41,10 @@ var dlg_title: Label
 var dlg_text: RichTextLabel
 var dlg_buttons: VBoxContainer
 
-var live: Array = []           # [node, text_fn, disabled_fn]
+var live: Array = []
+var toast: PanelContainer
+var toast_text: RichTextLabel
+var _toast_t := 0.0           # [node, text_fn, disabled_fn]
 var trade_n := 2
 var war_n := 3
 var _refresh_queued := false
@@ -58,12 +61,16 @@ func _ready() -> void:
 	_build()
 	G.changed.connect(_queue_refresh)
 	G.popup_ready.connect(_next_popup)
-	G.log_added.connect(func(t): pass)
+	G.log_added.connect(_show_toast)
 	_refresh()
 	_next_popup()
 
 
 func _process(delta: float) -> void:
+	if _toast_t > 0.0:
+		_toast_t -= delta
+		toast.modulate.a = clampf(_toast_t / 0.4, 0.0, 1.0)
+		toast.visible = _toast_t > 0.0
 	_live_acc += delta
 	if _live_acc >= 0.25:
 		_live_acc = 0.0
@@ -127,6 +134,7 @@ func _build() -> void:
 	top.position = Vector2.ZERO
 	top.size = Vector2(W, TOP_H)
 	var ts := _style(Color("#1c150e"), Color.TRANSPARENT, 0, 18, 10)
+	ts.content_margin_right = 110
 	ts.border_width_bottom = 2
 	ts.border_color = C_LINE
 	top.add_theme_stylebox_override("panel", ts)
@@ -211,6 +219,23 @@ func _build() -> void:
 			b.add_theme_stylebox_override(st, s)
 		nav.add_child(b)
 		nav_buttons[tid] = b
+
+	# Тост: короткі повідомлення поверх хутора
+	toast = PanelContainer.new()
+	toast.add_theme_stylebox_override("panel", _style(Color(0.12, 0.09, 0.05, 0.9), C_LINE, 12, 18, 10))
+	toast.position = Vector2(40, TOP_H + 14)
+	toast.custom_minimum_size = Vector2(W - 80, 0)
+	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast.visible = false
+	add_child(toast)
+	toast_text = RichTextLabel.new()
+	toast_text.bbcode_enabled = true
+	toast_text.fit_content = true
+	toast_text.scroll_active = false
+	toast_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_text.add_theme_font_size_override("normal_font_size", 22)
+	toast_text.custom_minimum_size = Vector2(W - 116, 0)
+	toast.add_child(toast_text)
 
 	# Діалог
 	dim = ColorRect.new()
@@ -330,8 +355,18 @@ func _apply_live(l: Array) -> void:
 
 func _tick_live() -> void:
 	_refresh_top()
+	var claim := G.goal_done() or G.deeds_ready() > 0
+	nav_buttons["goals"].text = "Завдання •" if claim else "Завдання"
 	for l in live:
 		_apply_live(l)
+
+
+func _show_toast(t: String) -> void:
+	toast_text.text = t
+	toast.reset_size()
+	_toast_t = 3.0
+	toast.visible = true
+	toast.modulate.a = 1.0
 
 
 func _hex(c: Color) -> String:
@@ -406,6 +441,7 @@ func _refresh_top() -> void:
 	var store := G.storage()
 	var goods := "[color=%s]Риба[/color] %s  [color=%s]Зерно[/color] %s  [color=%s]Мед[/color] %s  [color=%s]Вовна[/color] %s  [color=%s]Порох[/color] %s  [color=%s]/ %d[/color]" % [
 		m, _num(r["fish"]), m, _num(r["grain"]), m, _num(r["honey"]), m, _num(r["wool"]), m, _num(r["powder"]), m, store]
+	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.shift_end - G.clock)]
 	var t := "%s\n%s\n%s" % [rank_line, res_line, goods]
 	if top_bar.text != t:
 		top_bar.text = t
@@ -452,9 +488,7 @@ func _building_panel(id: String) -> void:
 		var rname: String = G.RES[b["produces"]]["name"].to_lower()
 		panel_box.add_child(_live(_rich(""), func():
 			return "Виробляє [b]%.1f %s/год[/b]   ·   готово %d з %d" % [G.building_rate(id), rname, int(G.buildings[id]["ready"]), int(G.ready_cap(id))]))
-		panel_box.add_child(_live(_button("Зібрати", func():
-			var n := G.collect(id)
-			view.float_text(id, ("+%d %s" % [n, rname]) if n > 0 else "Комора повна!")),
+		panel_box.add_child(_live(_button("Зібрати", func(): view.collect_fx(id, G.collect(id))),
 			func(): return "Зібрати", func(): return G.buildings[id]["ready"] < 1.0))
 	if id == "hata":
 		panel_box.add_child(_label("Живе людей: %d з %d" % [G.people.size(), G.housing()], 22))
@@ -471,12 +505,23 @@ func _building_panel(id: String) -> void:
 		flow.add_theme_constant_override("v_separation", 8)
 		for p in ws:
 			var pid: int = int(p["id"])
-			var chip := _button("%s  ×" % p["name"], func(): G.assign(pid, ""))
-			chip.tooltip_text = "Зняти з роботи"
+			var chip := _button("%s · ×%.1f  ×" % [p["name"].get_slice(" ", 0), G.work_mult(p, id)], func(): G.assign(pid, ""))
+			chip.tooltip_text = "%s, змін поспіль: %d. Натисни, щоб зняти з роботи" % [G.mood_name(p), G.streak_for(p, id)]
 			flow.add_child(chip)
 		if ws.size() < G.slots(id):
 			flow.add_child(_button("+ Поставити людину", func(): _pick_worker(id)))
 		panel_box.add_child(flow)
+		var notes: Array[String] = []
+		for p in ws:
+			var bits: Array[String] = []
+			if p["mood"] != "normal":
+				bits.append(G.mood_name(p).to_lower())
+			if G.fatigue_mult(p, id) < 1.0:
+				bits.append("утома ×%.1f" % G.fatigue_mult(p, id))
+			if not bits.is_empty():
+				notes.append("%s: %s" % [p["name"].get_slice(" ", 0), ", ".join(bits)])
+		if not notes.is_empty():
+			panel_box.add_child(_label("; ".join(notes), 19, C_MUTED))
 
 	if bd["level"] < 3:
 		_build_button(id, "Покращити до %d" % (bd["level"] + 1))
@@ -499,11 +544,16 @@ func _pick_worker(id: String) -> void:
 		var pid: int = int(p["id"])
 		var m := G.work_mult(p, id)
 		var where: String = "без роботи" if p["job"] == "" else "зараз: " + G.BUILD[p["job"]]["name"].to_lower()
-		var tr := G.trait_names(p)
-		choices.append({"text": "%s · ×%.1f\n%s · %s" % [p["name"], m, tr, where], "cb": func(): G.assign(pid, id)})
+		var parts: Array[String] = []
+		if G.trait_mult(p, id) != 1.0:
+			parts.append("риси ×%.2f" % G.trait_mult(p, id))
+		parts.append("%s ×%.2f" % [G.mood_name(p).to_lower(), G.mood_mult(p)])
+		if G.fatigue_mult(p, id) < 1.0:
+			parts.append("утома ×%.1f" % G.fatigue_mult(p, id))
+		choices.append({"text": "%s · разом ×%.1f\n%s · %s" % [p["name"], m, ", ".join(parts), where], "cb": func(): G.assign(pid, id)})
 	choices.append({"text": "Скасувати", "cb": func(): pass})
 	show_dialog("Хто піде: %s" % G.BUILD[id]["name"].to_lower(),
-		"Множник показує, наскільки людина вправна на цій роботі. Риси мають значення.", choices)
+		"Разом = риси × настрій зміни × утома. Хто кілька змін поспіль на одній роботі, той утомлюється: чергуй людей.", choices)
 
 
 # ================= Завдання =================
@@ -529,12 +579,46 @@ func _goal_card(box: VBoxContainer, compact: bool) -> void:
 		return "Виконано %d / %d    ·    нагорода: %s" % [pr[0], pr[1], ", ".join(parts)]))
 	box.add_child(_live(_button("Забрати нагороду", func(): G.claim_goal()), Callable(), func(): return not G.goal_done()))
 	if compact:
-		box.add_child(_label("Торкнись будівлі, щоб керувати нею.", 19, C_MUTED))
+		box.add_child(_live(_label("", 19, C_MUTED), func():
+			return "Нова зміна через %s: настрій людей зміниться, переглянь, хто де працює." % G.fmt_time(G.shift_end - G.clock)))
 
 
 func _goals_sheet() -> void:
 	sheet_box.add_child(_title("Завдання", 36))
 	_goal_card(sheet_box, false)
+	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_title("Великі справи", 30))
+	for d in G.DEEDS:
+		var did: String = d["id"]
+		var dd: Dictionary = d
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", _style(Color("#3a2e21"), C_LINE, 10, 18, 14))
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 6)
+		card.add_child(v)
+		v.add_child(_title(d["title"], 24, C_TEXT))
+		v.add_child(_label(d["desc"], 20, C_MUTED))
+		var rw: Dictionary = d.get("reward", {})
+		var rp: Array[String] = []
+		if rw.has("talers"): rp.append("%d тал." % int(rw["talers"]))
+		if rw.has("chervintsi"): rp.append("%d червінців" % int(rw["chervintsi"]))
+		if rw.has("vplyv"): rp.append("вплив +%d" % int(rw["vplyv"]))
+		var bar := ProgressBar.new()
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(0, 14)
+		bar.add_theme_stylebox_override("background", _style(Color("#1e1710"), C_LINE, 6, 0, 0))
+		bar.add_theme_stylebox_override("fill", _style(Color("#a8843e"), Color.TRANSPARENT, 6, 0, 0))
+		v.add_child(_live(bar, Callable()))
+		v.add_child(_live(_label("", 20), func():
+			var pr := G.deed_progress(dd)
+			bar.max_value = pr[1]
+			bar.value = pr[0]
+			if G.deeds_claimed.has(did):
+				return "Звершено"
+			return "%d / %d   ·   нагорода: %s" % [pr[0], pr[1], ", ".join(rp)]))
+		if not G.deeds_claimed.has(did):
+			v.add_child(_live(_button("Забрати нагороду", func(): G.claim_deed(did)), Callable(), func(): return not G.deed_done(dd)))
+		sheet_box.add_child(card)
 	sheet_box.add_child(HSeparator.new())
 	sheet_box.add_child(_title("Виконано", 26))
 	for i in G.goal_index:
@@ -578,6 +662,15 @@ func _people_sheet() -> void:
 		v.add_child(name_l)
 		var status: String = "у поході" if p["away"] else ("робота: " + G.BUILD[p["job"]]["name"].to_lower() if p["job"] != "" else "без роботи")
 		v.add_child(_label("%s · %s" % [G.kind_name(p["kind"]), status], 20, C_MUTED))
+		if not p["away"]:
+			var md: Dictionary = G.MOODS[p["mood"]]
+			var mood_col := _hex(C_GOOD) if float(md["mult"]) > 1.0 else (_hex(C_BAD) if float(md["mult"]) < 1.0 else _hex(C_TEXT))
+			var line := "Цієї зміни: [color=%s][b]%s[/b][/color]" % [mood_col, md["name"]]
+			if md["desc"] != "":
+				line += " — " + md["desc"]
+			if p["job"] != "" and G.fatigue_mult(p, p["job"]) < 1.0:
+				line += "\n[color=%s]Утома: %d-та зміна поспіль на цій роботі (×%.1f)[/color]" % [_hex(C_BAD), G.streak_for(p, p["job"]), G.fatigue_mult(p, p["job"])]
+			v.add_child(_rich(line, 20))
 		for t in p["traits"]:
 			v.add_child(_rich("[b]%s[/b] — %s" % [G.TRAITS[t]["name"], G.TRAITS[t]["desc"]], 20))
 		if p["job"] != "" and not p["away"]:
