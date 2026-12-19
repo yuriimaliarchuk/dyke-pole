@@ -18,8 +18,9 @@ W, H, S = 720, 800, 2
 PW, PH = W * S, H * S
 INK = (0.24, 0.17, 0.10)
 INK_BLUE = (0.22, 0.32, 0.38)
-PLOTS = {"hata": (360, 300), "komora": (545, 330), "stavok": (165, 560), "pole": (545, 125),
-         "pasika": (165, 250), "koshara": (555, 560), "kuznia": (360, 520), "varta": (360, 700)}
+PLOTS = {"hata": (360, 260), "komora": (550, 330), "stavok": (165, 590), "pole": (545, 120),
+         "pasika": (160, 140), "koshara": (565, 665), "kuznia": (360, 470), "varta": (360, 700),
+         "kukhnia": (175, 355), "zahotivlia": (550, 490)}
 
 
 def fbm(h, w, octaves, base, seed):
@@ -65,7 +66,7 @@ s, c = surface(PW, PH, S)
 # стежка від воріт
 c.set_source_rgba(0.62, 0.50, 0.33, 0.45)
 c.set_line_width(26)
-c.move_to(360, 820); c.curve_to(350, 700, 380, 620, 360, 400); c.stroke()
+c.move_to(360, 820); c.curve_to(350, 700, 380, 620, 360, 380); c.stroke()
 c.move_to(360, 430); c.curve_to(300, 470, 220, 520, 175, 560); c.stroke()
 c.move_to(365, 420); c.curve_to(430, 460, 500, 520, 550, 560); c.stroke()
 # ставок
@@ -288,6 +289,49 @@ def varta(c):
     c.set_source_rgb(*INK); c.arc(80, 40, 6, 0, 2 * math.pi); c.fill()
 
 
+def kukhnia(c):
+    # літня кухня: навіс, глиняна піч, казан
+    for x in (34, 158):
+        c.set_source_rgb(*INK); c.set_line_width(4)
+        c.move_to(x, 170); c.line_to(x, 74); c.stroke()
+    shape(c, [(20, 80), (96, 36), (172, 80)], THATCH)
+    # піч
+    shape(c, [(50, 170), (50, 120), (60, 100), (110, 100), (120, 120), (120, 170)], (0.86, 0.74, 0.58))
+    shape(c, [(70, 170), (70, 140), (100, 140), (100, 170)], (0.20, 0.14, 0.10), 2.4)
+    c.set_source_rgb(0.95, 0.55, 0.18)
+    c.move_to(76, 168); c.curve_to(80, 150, 86, 158, 85, 146); c.curve_to(90, 158, 94, 150, 94, 168); c.close_path(); c.fill()
+    shape(c, [(92, 100), (92, 70), (104, 70), (104, 100)], (0.7, 0.6, 0.5), 2.2)
+    # казан на триніжку
+    c.set_source_rgb(*INK); c.set_line_width(2.4)
+    c.move_to(132, 170); c.line_to(146, 128); c.move_to(160, 170); c.line_to(146, 128); c.stroke()
+    c.set_source_rgb(0.25, 0.22, 0.20)
+    c.save(); c.translate(146, 146); c.scale(1.2, 0.8); c.arc(0, 0, 14, 0, math.pi); c.restore(); c.fill_preserve()
+    c.set_source_rgb(*INK); c.stroke()
+    c.set_source_rgba(0.9, 0.9, 0.9, 0.6)
+    for k, (dx, dy) in enumerate(((140, 122), (150, 112), (144, 102))):
+        c.arc(dx, dy, 5 + k, 0, 2 * math.pi); c.fill()
+
+
+def zahotivlia(c):
+    # сушарня: жердини з таранею, мішки сухарів
+    for x in (30, 162):
+        c.set_source_rgb(*INK); c.set_line_width(4)
+        c.move_to(x, 170); c.line_to(x, 52); c.stroke()
+    c.set_line_width(3)
+    for y in (58, 98):
+        c.move_to(24, y); c.line_to(168, y); c.stroke()
+    for y in (58, 98):
+        for x in range(44, 160, 18):
+            c.set_line_width(1.2); c.move_to(x, y); c.line_to(x, y + 8); c.stroke()
+            c.set_source_rgb(0.72, 0.60, 0.40)
+            c.save(); c.translate(x, y + 22); c.scale(0.55, 1.6); c.arc(0, 0, 9, 0, 2 * math.pi); c.restore(); c.fill_preserve()
+            c.set_source_rgb(*INK); c.set_line_width(1.6); c.stroke()
+            shape(c, [(x, y + 36), (x - 6, y + 44), (x + 6, y + 44)], (0.72, 0.60, 0.40), 1.4)
+    for (x, w) in ((60, 38), (104, 42)):
+        shape(c, [(x - w / 2, 172), (x - w / 2 + 4, 140), (x, 132), (x + w / 2 - 4, 140), (x + w / 2, 172)], (0.85, 0.78, 0.60), 2.4)
+        c.set_line_width(1.6); c.move_to(x - 8, 138); c.line_to(x + 8, 138); c.stroke()
+
+
 def ruin(c):
     for (x, y, w, h, a) in ((40, 140, 60, 12, -0.2), (90, 150, 70, 12, 0.15), (60, 120, 50, 10, 0.5), (110, 122, 46, 10, -0.6)):
         c.save(); c.translate(x + w / 2, y); c.rotate(a)
@@ -308,6 +352,6 @@ def empty(c):
     c.set_dash([])
 
 
-for n, f in (("hata", hata), ("komora", komora), ("stavok", stavok), ("pole", pole), ("pasika", pasika),
+for n, f in (("kukhnia", kukhnia), ("zahotivlia", zahotivlia), ("hata", hata), ("komora", komora), ("stavok", stavok), ("pole", pole), ("pasika", pasika),
              ("koshara", koshara), ("kuznia", kuznia), ("varta", varta), ("ruin", ruin), ("empty", empty)):
     icon(n, f)

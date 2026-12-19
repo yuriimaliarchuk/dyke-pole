@@ -10,7 +10,14 @@ signal popup_ready          # з'явилась подія чи підсумок
 # --- Баланс ---
 const START_TALERS := 60
 const START_CHERVINTSI := 20
-const START_RES := {"fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0}
+const START_RES := {"fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "kharch": 24, "pryp": 0}
+const RECIPES := {
+	"yushka": {"name": "Юшка", "in": {"fish": 1.0}, "out": 1.0, "desc": "риба → харч"},
+	"khlib":  {"name": "Хліб", "in": {"grain": 1.0}, "out": 1.25, "desc": "зерно → більше харчу"},
+	"kulish": {"name": "Куліш", "in": {"fish": 0.5, "grain": 0.5}, "out": 1.4, "desc": "риба й зерно → найбільше харчу, лад +5"},
+}
+const ZAHOT_MODES := {"off": "Не сушити", "taranya": "Тараня (з риби)", "sukhari": "Сухарі (із зерна)", "both": "Тараня й сухарі"}
+const RAW_EAT_LAD_H := 1.0          # якщо харчу нема, їдять сировину сухом'ятку: лад падає, але повільно
 const LEVEL_MULT := [1.0, 1.3, 1.7]
 const READY_CAP_HOURS := 4.0        # скільки годин виробництва вміщає будівля, поки не зберуть
 const FOOD_PER_PERSON_H := 1.0
@@ -83,6 +90,10 @@ var season_end := 0.0
 var season_yield := "normal"
 var season_forecast := ""        # що сказала ворожка ("" — не ворожила)
 var lyho := 0.0                  # приховане лихо (для знаків, наступний крок)
+var kitchen_recipe := "yushka"
+var zahot_mode := "off"
+var _kulish_active := false
+var eating_raw := false          # для UI: люди їдять сировину, бо харчу нема
 
 var _event_acc := 0.0
 var _save_acc := 0.0
@@ -135,11 +146,16 @@ func new_game() -> void:
 		buildings[b] = {"level": 0, "ready": 0.0, "build_until": 0.0, "build_to": 0}
 	buildings["hata"]["level"] = 1
 	buildings["komora"]["level"] = 1
+	buildings["kukhnia"]["level"] = 1
+	kitchen_recipe = "yushka"
+	zahot_mode = "off"
 	people = []
 	next_id = 1
 	_add_person({"name": "Ти", "kind": "hero", "traits": ["pratsovytyi"]})
 	_add_person({"name": "Остап Щука", "kind": "kozak", "traits": ["ribalka"]})
-	_add_person({"name": "Петро Безштанько", "kind": "naimyt", "traits": ["pyiak"]})
+	var petro := _add_person({"name": "Петро Безштанько", "kind": "naimyt", "traits": ["pyiak"]})
+	petro["job"] = "kukhnia"
+	petro["slot"] = "base"
 	expeditions = []
 	goal_index = 0
 	stats = {"collected": {}, "earned": 0, "expeditions": {"trade": 0, "war": 0}}
@@ -172,6 +188,7 @@ func save_game() -> void:
 		"shift_end": shift_end, "shift_no": shift_no, "deeds_claimed": deeds_claimed, "event_timer": event_timer,
 		"season_idx": season_idx, "season_end": season_end, "season_yield": season_yield,
 		"season_forecast": season_forecast, "lyho": lyho,
+		"kitchen_recipe": kitchen_recipe, "zahot_mode": zahot_mode,
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
@@ -199,6 +216,13 @@ func load_game() -> bool:
 	season_idx = int(d.get("season_idx", 0)); season_end = d.get("season_end", clock + SEASON_H * 3600.0)
 	season_yield = d.get("season_yield", "normal"); season_forecast = d.get("season_forecast", "normal")
 	lyho = d.get("lyho", 0.0)
+	kitchen_recipe = d.get("kitchen_recipe", "yushka"); zahot_mode = d.get("zahot_mode", "off")
+	for r in RES:
+		if not res.has(r):
+			res[r] = float(START_RES.get(r, 0))
+	for b in BUILD:
+		if not buildings.has(b):
+			buildings[b] = {"level": 1 if b == "kukhnia" else 0, "ready": 0.0, "build_until": 0.0, "build_to": 0}
 	for b in buildings:
 		_normalize_slots(b)
 	for b in buildings:
@@ -310,26 +334,28 @@ func _sim(sec: float) -> void:
 			log_msg("Збудовано: %s (рівень %d)." % [BUILD[b]["name"], bd["level"]])
 			changed.emit()
 
-	# Їжа (якщо в коморі порожньо, їдять просто з тоні й поля)
-	var need := home_count() * FOOD_PER_PERSON_H * h
-	var food: float = res["fish"] + res["grain"]
-	if food < need:
-		for b in ["stavok", "pole"]:
-			var take: float = minf(buildings[b]["ready"], need - food)
-			buildings[b]["ready"] -= take
-			res[BUILD[b]["produces"]] += take
-			food += take
-	if food >= need:
-		var share_f: float = res["fish"] / maxf(food, 0.0001)
-		res["fish"] -= need * share_f
-		res["grain"] -= need * (1.0 - share_f)
-		res["fish"] = maxf(0.0, res["fish"])
-		res["grain"] = maxf(0.0, res["grain"])
-		lad = move_toward(lad, lad_target(), LAD_RECOVERY_H * h)
-	else:
-		res["fish"] = 0.0
-		res["grain"] = 0.0
-		lad -= HUNGER_LAD_H * h
+	# Кухня й заготівля
+	_run_kitchen(h)
+	_run_zahotivlia(h)
+
+	# Їжа: спершу харч; якщо нема — сировина сухом'ятку (лад повільно падає); якщо й її нема — голод
+	var need_total := home_count() * FOOD_PER_PERSON_H * h
+	var need := need_total
+	var got := minf(res["kharch"], need)
+	res["kharch"] -= got
+	need -= got
+	var raw := 0.0
+	if need > 0.000001:
+		raw = _take_raw(need)
+		need -= raw
+	eating_raw = raw > 0.000001
+	if need_total > 0.0:
+		if need > 0.000001:
+			lad -= HUNGER_LAD_H * h * (need / need_total)
+		if raw > 0.000001:
+			lad -= RAW_EAT_LAD_H * h * (raw / need_total)
+		if need <= 0.000001 and raw <= 0.000001:
+			lad = move_toward(lad, lad_target(), LAD_RECOVERY_H * h)
 	# Платня наймитам
 	var wage := naimyt_count() * WAGE_PER_DAY / 24.0 * h
 	if wage > 0.0:
@@ -576,7 +602,9 @@ func lad_target() -> float:
 	for p in people:
 		if "spivak" in p["traits"] and not p["away"]:
 			t += 5.0
-	return minf(t, 80.0)
+	if _kulish_active:
+		t += 5.0
+	return minf(t, 85.0)
 
 
 func lad_mult() -> float:
@@ -660,7 +688,7 @@ func can_go(p: Dictionary) -> bool:
 
 func building_rate(b: String) -> float:
 	var bd: Dictionary = buildings[b]
-	if bd["level"] <= 0 or not BUILD[b].has("produces"):
+	if bd["level"] <= 0 or not (BUILD[b].has("produces") or BUILD[b].has("converts")):
 		return 0.0
 	var base: float = BUILD[b]["rate"]
 	var r := 0.0
@@ -938,8 +966,8 @@ func expedition_reason(kind: String, n: int) -> String:
 		return "Потрібно щонайменше %d людей" % int(place["min_people"])
 	if free_people().filter(func(p): return can_go(p)).size() < n:
 		return "Стільки людей без роботи чи з додаткових місць немає"
-	if res["fish"] + res["grain"] < supplies_need(kind, n):
-		return "Бракує харчу в дорогу: треба %d риби чи зерна" % supplies_need(kind, n)
+	if res["pryp"] < supplies_need(kind, n):
+		return "Бракує припасів: треба %d, є %d" % [supplies_need(kind, n), int(res["pryp"])]
 	if kind == "trade" and trade_cargo(n).is_empty():
 		return "Нема чого везти: потрібні мед або вовна"
 	if kind == "war":
@@ -966,10 +994,7 @@ func start_expedition(kind: String, n: int) -> void:
 	for b in jobs:
 		if b != "":
 			_normalize_slots(b)
-	var need := float(supplies_need(kind, n))
-	var from_fish := minf(res["fish"], need)
-	res["fish"] -= from_fish
-	res["grain"] = maxf(0.0, res["grain"] - (need - from_fish))
+	res["pryp"] -= float(supplies_need(kind, n))
 	var cargo := {}
 	if kind == "trade":
 		cargo = trade_cargo(n)
@@ -1218,6 +1243,8 @@ func goal_progress(g: Dictionary) -> Array:
 			return [mini(people.size(), int(g["count"])), int(g["count"])]
 		"vplyv":
 			return [mini(vplyv, int(g["amount"])), int(g["amount"])]
+		"have":
+			return [mini(int(res[g["res"]]), int(g["amount"])), int(g["amount"])]
 		"expedition":
 			return [mini(int(stats["expeditions"].get(g["kind"], 0)), int(g["count"])), int(g["count"])]
 	return [0, 1]
@@ -1376,4 +1403,96 @@ func buy_vorozhka() -> void:
 	if not is_winter() and not yield_known() and season_forecast == "":
 		season_forecast = season_yield if randf() < float(PLACES["vorozhka"]["accuracy"]) else "normal"
 	log_msg("На хуторі оселилась ворожка.")
+	changed.emit()
+
+
+# ================= Кухня й заготівля =================
+
+func _ready_of(r: String) -> float:
+	if r == "fish":
+		return buildings["stavok"]["ready"]
+	if r == "grain":
+		return buildings["pole"]["ready"]
+	return 0.0
+
+
+## Взяти сировину: спершу з комори, потім просто з тоні чи поля.
+func _take(r: String, amount: float) -> float:
+	var a := minf(res[r], amount)
+	res[r] -= a
+	var rest := amount - a
+	if rest > 0.0 and (r == "fish" or r == "grain"):
+		var b := "stavok" if r == "fish" else "pole"
+		var t := minf(buildings[b]["ready"], rest)
+		buildings[b]["ready"] -= t
+		a += t
+	return a
+
+
+## Сировина сухом'ятку, коли харчу нема: порівну з риби й зерна, скільки є.
+func _take_raw(amount: float) -> float:
+	var avail_f: float = res["fish"] + _ready_of("fish")
+	var avail_g: float = res["grain"] + _ready_of("grain")
+	var total: float = avail_f + avail_g
+	if total <= 0.0:
+		return 0.0
+	var take := minf(amount, total)
+	var tf: float = take * avail_f / total
+	return _take("fish", tf) + _take("grain", take - tf)
+
+
+func _run_kitchen(h: float) -> void:
+	_kulish_active = false
+	var units := building_rate("kukhnia") * h
+	if units <= 0.0:
+		return
+	var rec: Dictionary = RECIPES[kitchen_recipe]
+	var out: float = rec["out"]
+	units = minf(units, maxf(0.0, storage() - res["kharch"]) / out)
+	for r in rec["in"]:
+		units = minf(units, (res[r] + _ready_of(r)) / float(rec["in"][r]))
+	if units <= 0.0:
+		return
+	for r in rec["in"]:
+		_take(r, units * float(rec["in"][r]))
+	res["kharch"] += units * out
+	_kulish_active = kitchen_recipe == "kulish"
+
+
+func _run_zahotivlia(h: float) -> void:
+	if zahot_mode == "off":
+		return
+	var units := building_rate("zahotivlia") * h
+	if units <= 0.0:
+		return
+	units = minf(units, maxf(0.0, storage() - res["pryp"]))
+	var src := "fish"
+	if zahot_mode == "sukhari":
+		src = "grain"
+	elif zahot_mode == "both":
+		src = "fish" if res["fish"] >= res["grain"] else "grain"
+	units = minf(units, res[src])   # лише з комори: заготівля — свідоме рішення
+	if units <= 0.0:
+		return
+	res[src] -= units
+	res["pryp"] += units
+
+
+## Для UI: [харчу на год, {сировина: на год}]
+func kitchen_flow() -> Array:
+	var rate := building_rate("kukhnia")
+	var rec: Dictionary = RECIPES[kitchen_recipe]
+	var ins := {}
+	for r in rec["in"]:
+		ins[r] = rate * float(rec["in"][r])
+	return [rate * float(rec["out"]), ins]
+
+
+func set_recipe(r: String) -> void:
+	kitchen_recipe = r
+	changed.emit()
+
+
+func set_zahot_mode(m: String) -> void:
+	zahot_mode = m
 	changed.emit()

@@ -42,7 +42,7 @@ func _ready() -> void:
 	for i in 6: G.donate("talers")
 	_check(G.rank_index() == 1, "звання: %s (вплив %d)" % [G.rank_name(), G.vplyv])
 	# торговий похід
-	G.res["honey"] = 40; G.res["wool"] = 20; G.res["fish"] = 70
+	G.res["honey"] = 40; G.res["wool"] = 20; G.res["fish"] = 70; G.res["pryp"] = 60
 	_check(G.expedition_reason("trade", 4) != "", "основних працівників у похід не беруть: %s" % G.expedition_reason("trade", 4))
 	print("     валок: ", G.expedition_reason("trade", 2), " cargo=", G.trade_cargo(2))
 	G.start_expedition("trade", 2)
@@ -57,7 +57,7 @@ func _ready() -> void:
 		guard += 1
 	_check(G.stats["expeditions"]["trade"] == 1, "валок повернувся, талери=%d" % G.talers)
 	# військовий похід
-	G.res["powder"] = 20; G.res["fish"] = 80; G.res["grain"] = 80
+	G.res["powder"] = 20; G.res["fish"] = 80; G.res["grain"] = 80; G.res["pryp"] = 150
 	for p in G.people: G.assign(int(p["id"]), "")
 	G.talers += 300
 	G.call_kozak(); G.call_kozak()
@@ -85,7 +85,7 @@ func _ready() -> void:
 			cnt += 1
 	_check(cnt >= 40, "розіграно виборів у подіях: %d" % cnt)
 	# голод
-	G.res["fish"] = 0; G.res["grain"] = 0
+	G.res["fish"] = 0; G.res["grain"] = 0; G.res["kharch"] = 0
 	for b in G.buildings: G.buildings[b]["ready"] = 0.0
 	for p in G.people: p["job"] = ""
 	var lad0 := G.lad
@@ -135,11 +135,33 @@ func _ready() -> void:
 	G.start_build("stavok"); G.advance(200)
 	G.assign(int(G.people[1]["id"]), "stavok")
 	G.advance(3600 * 3)
-	G.res["fish"] = 0; G.res["grain"] = 0
-	var r0: float = G.buildings["stavok"]["ready"]
+	G.res["fish"] = 0; G.res["grain"] = 0; G.res["kharch"] = 0
+	for p in G.people: if p["job"] == "kukhnia": G.assign(int(p["id"]), "")
 	var lad1 := G.lad
 	G.advance(3600)
-	_check(G.lad >= lad1 - 0.1 and G.res["fish"] < 1.0, "голодні їдять просто з тоні (лад не впав)")
+	_check(G.eating_raw and G.lad > lad1 - 2.0, "без харчу їдять сировину з тоні: лад %.1f -> %.1f" % [lad1, G.lad])
+	# кухня
+	G.reset_save(); G.popups.clear()
+	_check(G.buildings["kukhnia"]["level"] == 1 and G.workers("kukhnia").size() == 1, "кухня з кухарем на старті")
+	G.res["fish"] = 50; G.res["kharch"] = 0
+	G.advance(3600 * 2)
+	_check(G.res["kharch"] > 0.5 and G.res["fish"] < 50, "юшка: риба -> харч (харч %.1f, риба %.1f)" % [G.res["kharch"], G.res["fish"]])
+	G.set_recipe("kulish"); G.res["fish"] = 30; G.res["grain"] = 30
+	var g0: float = G.res["grain"]
+	G.advance(3600)
+	_check(G.res["grain"] < g0 and G._kulish_active and G.lad_target() > G.LAD_BASE, "куліш бере і рибу, і зерно, лад-ціль %.0f" % G.lad_target())
+	# заготівля
+	G.talers = 999; G.vplyv = 40
+	G.start_build("zahotivlia"); G.advance(31 * 60)
+	G.assign(int(G.people[0]["id"]), "zahotivlia")
+	G.res["fish"] = 40; G.res["pryp"] = 0
+	G.advance(3600)
+	_check(G.res["pryp"] < 0.01, "заготівля не сушить, поки не скажеш")
+	G.set_zahot_mode("taranya"); G.advance(3600 * 2)
+	_check(G.res["pryp"] > 1.0, "тараня сушиться: припасів %.1f" % G.res["pryp"])
+	for p in G.people: G.assign(int(p["id"]), "")
+	G.res["honey"] = 20; G.res["pryp"] = 10
+	_check(G.expedition_reason("trade", 2).begins_with("Бракує припасів"), "похід вимагає припасів: %s" % G.expedition_reason("trade", 2))
 	# зміни, настрій, утома
 	G.reset_save(); G.popups.clear()
 	G.start_build("stavok"); G.advance(200)

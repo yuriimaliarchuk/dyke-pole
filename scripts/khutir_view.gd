@@ -4,10 +4,11 @@ extends Control
 
 signal building_tapped(id: String)
 
-const PLOTS := {"hata": Vector2(360, 300), "komora": Vector2(545, 330), "stavok": Vector2(165, 560),
-	"pole": Vector2(545, 125), "pasika": Vector2(165, 250), "koshara": Vector2(555, 560),
-	"kuznia": Vector2(360, 520), "varta": Vector2(360, 700)}
-const ICON := 150.0
+const PLOTS := {"hata": Vector2(360, 260), "komora": Vector2(550, 330), "stavok": Vector2(165, 590),
+	"pole": Vector2(545, 120), "pasika": Vector2(160, 140), "koshara": Vector2(565, 665),
+	"kuznia": Vector2(360, 470), "varta": Vector2(360, 700), "kukhnia": Vector2(175, 355),
+	"zahotivlia": Vector2(550, 490)}
+const ICON := 140.0
 const INK := Color("#3d2b19")
 const HALO := Color(0.96, 0.92, 0.80, 0.95)
 
@@ -25,7 +26,7 @@ const RES_COL := {"fish": Color("#b9c7cc"), "grain": Color("#e8c25a"), "honey": 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_ground = load("res://assets/khutir/ground.png")
-	for k in ["hata", "komora", "stavok", "pole", "pasika", "koshara", "kuznia", "varta", "ruin", "empty"]:
+	for k in ["hata", "komora", "stavok", "pole", "pasika", "koshara", "kuznia", "varta", "kukhnia", "zahotivlia", "ruin", "empty"]:
 		_icons[k] = load("res://assets/khutir/b_%s.png" % k)
 	if font == null:
 		font = get_theme_default_font()
@@ -98,7 +99,7 @@ func _draw() -> void:
 		var lvl_txt := ""
 		if bd["level"] > 0:
 			lvl_txt = " · %d" % bd["level"]
-		_label(bname + lvl_txt, p + Vector2(0, 60), 22, INK)
+		_label(bname + lvl_txt, p + Vector2(0, 56), 22, INK)
 
 		# стан
 		if bd["build_until"] > 0.0:
@@ -117,6 +118,14 @@ func _draw() -> void:
 				_bubble(p + Vector2(0, -92), "%s +%d" % [rname, ready], full)
 			elif w == 0:
 				_badge(p + Vector2(0, -78), "нікого на роботі", Color("#7a3b2a"), Color("#fff1d2"))
+		elif G.BUILD[id].has("converts"):
+			if G.workers(id).size() == 0:
+				_badge(p + Vector2(0, -78), "нікого на роботі", Color("#7a3b2a"), Color("#fff1d2"))
+			elif id == "kukhnia":
+				_badge(p + Vector2(0, -78), "варить: %s" % G.RECIPES[G.kitchen_recipe]["name"].to_lower(), Color(0.3, 0.22, 0.12, 0.85), Color("#f3e6c4"))
+			elif id == "zahotivlia":
+				var txt := "не сушить" if G.zahot_mode == "off" else "сушить припаси"
+				_badge(p + Vector2(0, -78), txt, Color(0.3, 0.22, 0.12, 0.85), Color("#f3e6c4"))
 
 	for pt in _particles:
 		var pa: float = 1.0 - pt["t"] / 0.9

@@ -142,7 +142,7 @@ func _build() -> void:
 	top_bar = RichTextLabel.new()
 	top_bar.bbcode_enabled = true
 	top_bar.scroll_active = false
-	top_bar.add_theme_font_size_override("normal_font_size", 22)
+	top_bar.add_theme_font_size_override("normal_font_size", 20)
 	top_bar.add_theme_font_size_override("bold_font_size", 24)
 	top_bar.add_theme_font_override("bold_font", serif_bold)
 	top.add_child(top_bar)
@@ -444,12 +444,13 @@ func _refresh_top() -> void:
 	var rank_line := "[b][color=%s]%s[/color][/b]   [color=%s]вплив %d%s[/color]" % [_hex(C_GOLD), G.rank_name(), m, G.vplyv,
 		(" / %d" % int(nr["vplyv"])) if nr != null else ""]
 	var lad_col := _hex(C_BAD) if G.lad < 35 else (_hex(C_GOOD) if G.lad >= 60 else _hex(C_TEXT))
-	var res_line := "[color=%s]Талери[/color] %d   [color=%s]Червінці[/color] %d   [color=%s]Люди[/color] %d/%d   [color=%s]Лад[/color] [color=%s]%d[/color]" % [
-		m, G.talers, m, G.chervintsi, m, G.people.size(), G.housing(), m, lad_col, int(G.lad)]
+	var kh_col := _hex(C_BAD) if G.eating_raw or G.res["kharch"] < 1.0 else _hex(C_TEXT)
+	var res_line := "[color=%s]Талери[/color] %d  [color=%s]Червінці[/color] %d  [color=%s]Люди[/color] %d/%d  [color=%s]Лад[/color] [color=%s]%d[/color]  [color=%s]Харч[/color] [color=%s]%s[/color]" % [
+		m, G.talers, m, G.chervintsi, m, G.people.size(), G.housing(), m, lad_col, int(G.lad), m, kh_col, _num(G.res["kharch"])]
 	var r: Dictionary = G.res
 	var store := G.storage()
-	var goods := "[color=%s]Риба[/color] %s  [color=%s]Зерно[/color] %s  [color=%s]Мед[/color] %s  [color=%s]Вовна[/color] %s  [color=%s]Порох[/color] %s  [color=%s]/ %d[/color]" % [
-		m, _num(r["fish"]), m, _num(r["grain"]), m, _num(r["honey"]), m, _num(r["wool"]), m, _num(r["powder"]), m, store]
+	var goods := "[color=%s]Риба[/color] %s  [color=%s]Зерно[/color] %s  [color=%s]Мед[/color] %s  [color=%s]Вовна[/color] %s  [color=%s]Порох[/color] %s  [color=%s]Припаси[/color] %s  [color=%s]/%d[/color]" % [
+		m, _num(r["fish"]), m, _num(r["grain"]), m, _num(r["honey"]), m, _num(r["wool"]), m, _num(r["powder"]), m, _num(r["pryp"]), m, store]
 	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.shift_end - G.clock)]
 	var season_line := "[color=%s]%s[/color]   [color=%s]ще %s[/color]" % [_hex(C_GOLD) if G.yield_known() else _hex(C_TEXT), G.season_text(), m, G.fmt_time(G.season_end - G.clock)]
 	var t := "%s\n%s\n%s\n%s" % [rank_line, season_line, res_line, goods]
@@ -507,6 +508,43 @@ func _building_panel(id: String) -> void:
 	if id == "varta":
 		panel_box.add_child(_live(_label("", 22), func(): return "Оборона хутора: %d (варта + порох до 10)" % int(G.defense())))
 
+	if id == "kukhnia":
+		panel_box.add_child(_live(_rich("", 20), func():
+			var f := G.kitchen_flow()
+			var parts: Array[String] = []
+			for r in f[1]:
+				parts.append("%.1f %s" % [f[1][r], G.RES[r]["name"].to_lower()])
+			var eat := G.home_count() * G.FOOD_PER_PERSON_H
+			var col := _hex(C_GOOD) if f[0] >= eat else _hex(C_BAD)
+			var warn := "\n[color=%s]Харчу нема: люди їдять сировину сухом'ятку, лад падає.[/color]" % _hex(C_BAD) if G.eating_raw else ""
+			return "Варить [color=%s][b]%.1f харчу/год[/b][/color] (їдять %.1f/год), бере %s/год%s" % [col, f[0], eat, " + ".join(parts) if not parts.is_empty() else "—", warn]))
+		var rh := HFlowContainer.new()
+		rh.add_theme_constant_override("h_separation", 8)
+		for rk in G.RECIPES:
+			var rid: String = rk
+			var rb := _button(G.RECIPES[rk]["name"], func(): G.set_recipe(rid))
+			rb.toggle_mode = true
+			rb.button_pressed = G.kitchen_recipe == rk
+			rb.tooltip_text = G.RECIPES[rk]["desc"]
+			rh.add_child(rb)
+		panel_box.add_child(rh)
+		panel_box.add_child(_label(G.RECIPES[G.kitchen_recipe]["desc"], 19, C_MUTED))
+	if id == "zahotivlia" and bd["level"] > 0:
+		panel_box.add_child(_live(_rich("", 20), func():
+			var r := G.building_rate("zahotivlia")
+			var st := "не сушить" if G.zahot_mode == "off" else "сушить [b]%.1f/год[/b]" % r
+			return "Припасів: [b]%d[/b] · %s. Бере лише з комори." % [int(G.res["pryp"]), st]))
+		var zh := HFlowContainer.new()
+		zh.add_theme_constant_override("h_separation", 8)
+		zh.add_theme_constant_override("v_separation", 8)
+		for mk in G.ZAHOT_MODES:
+			var mid: String = mk
+			var zb := _button(G.ZAHOT_MODES[mk], func(): G.set_zahot_mode(mid))
+			zb.toggle_mode = true
+			zb.button_pressed = G.zahot_mode == mk
+			zb.add_theme_font_size_override("font_size", 19)
+			zh.add_child(zb)
+		panel_box.add_child(zh)
 	if G.BUILD[id].get("seasonal", false):
 		var sm := G.season_mult(id)
 		var stxt := "Сезон: ×%.1f" % sm if G.yield_known() else "Сезон: врожай ще невідомий"
@@ -667,9 +705,9 @@ func _people_sheet() -> void:
 	sheet_box.add_child(_title("Люди хутора: %d з %d" % [G.people.size(), G.housing()], 34))
 	sheet_box.add_child(_live(_rich("", 22), func():
 		var eat := G.home_count() * G.FOOD_PER_PERSON_H
-		var prod := G.building_rate("stavok") + G.building_rate("pole")
+		var prod: float = G.kitchen_flow()[0]
 		var col := _hex(C_GOOD) if prod >= eat else _hex(C_BAD)
-		return "Лад: [b]%d[/b] (робота ×%.2f)\nЇжа: їдять [b]%.1f/год[/b], виробляють [color=%s][b]%.1f/год[/b][/color]\nНаймитів: %d, платня %d тал. на добу" % [
+		return "Лад: [b]%d[/b] (робота ×%.2f)\nХарч: їдять [b]%.1f/год[/b], кухня варить [color=%s][b]%.1f/год[/b][/color]\nНаймитів: %d, платня %d тал. на добу" % [
 			int(G.lad), G.lad_mult(), eat, col, prod, G.naimyt_count(), int(G.naimyt_count() * G.WAGE_PER_DAY)]))
 	sheet_box.add_child(_live(_button("", func(): G.feast()),
 		func(): return "Влаштувати гуляння (лад +%d) · %d тал., %d меду" % [int(G.FEAST_LAD), G.FEAST_COST_TALERS, G.FEAST_COST_HONEY],
@@ -742,6 +780,8 @@ func _map_sheet() -> void:
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 8)
 	for r in G.RES:
+		if not G.RES[r].get("trade", true):
+			continue
 		var rid: String = r
 		var nm := _label(G.RES[r]["name"], 22, C_TEXT, false)
 		nm.custom_minimum_size = Vector2(110, 0)
@@ -755,6 +795,8 @@ func _map_sheet() -> void:
 		grid.add_child(_live(sb, Callable(), func(): return G.res[rid] < 1.0))
 		grid.add_child(_live(bb, Callable(), func(): return G.talers < G.buy_price(rid) or G.res[rid] >= G.storage()))
 	sheet_box.add_child(grid)
+	sheet_box.add_child(_live(_button("Купити 10 припасів · %d тал." % (G.buy_price("pryp") * 10), func(): G.buy("pryp", 10)), Callable(),
+		func(): return G.talers < G.buy_price("pryp") or G.res["pryp"] >= G.storage()))
 	sheet_box.add_child(_label("Охочі до роботи (наймит бере %d тал. на добу):" % int(G.WAGE_PER_DAY), 22, C_MUTED))
 	var cands: Array = G.market["candidates"]
 	for i in cands.size():
@@ -827,8 +869,8 @@ func _expedition_block(kind: String) -> void:
 		var n := trade_n if kind == "trade" else war_n
 		var can := G.free_people().filter(func(p): return G.can_go(p)).size()
 		var need := G.supplies_need(kind, n)
-		var have := int(G.res["fish"] + G.res["grain"])
-		return "Можуть піти (без роботи чи з додаткових місць): [b]%d[/b]\nХарч у дорогу: [b]%d[/b] риби чи зерна, є [color=%s]%d[/color]" % [
+		var have := int(G.res["pryp"])
+		return "Можуть піти (без роботи чи з додаткових місць): [b]%d[/b]\nПрипаси в дорогу: [b]%d[/b], є [color=%s]%d[/color] (заготівля або ярмарок)" % [
 			can, need, _hex(C_GOOD) if have >= need else _hex(C_BAD), have]))
 	if kind == "trade":
 		sheet_box.add_child(_live(_rich("", 21), func():
