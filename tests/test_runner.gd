@@ -42,13 +42,14 @@ func _ready() -> void:
 	for i in 6: G.donate("talers")
 	_check(G.rank_index() == 1, "звання: %s (вплив %d)" % [G.rank_name(), G.vplyv])
 	# торговий похід
-	G.res["honey"] = 40; G.res["wool"] = 20
+	G.res["honey"] = 40; G.res["wool"] = 20; G.res["fish"] = 70
+	_check(G.expedition_reason("trade", 4) != "", "основних працівників у похід не беруть: %s" % G.expedition_reason("trade", 4))
 	print("     валок: ", G.expedition_reason("trade", 2), " cargo=", G.trade_cargo(2))
 	G.start_expedition("trade", 2)
 	_check(G.expeditions.size() == 1, "валок вирушив")
 	var guard := 0
 	while not G.expeditions.is_empty() and guard < 100:
-		G.advance(600)
+		G.advance(1800)
 		for p in G.popups:
 			if p["type"] == "event":
 				print("     подія в дорозі: ", p["event"], " -> ", G.resolve(p["event"], 0, int(p.get("exp", -1))).left(60))
@@ -56,7 +57,8 @@ func _ready() -> void:
 		guard += 1
 	_check(G.stats["expeditions"]["trade"] == 1, "валок повернувся, талери=%d" % G.talers)
 	# військовий похід
-	G.res["powder"] = 20
+	G.res["powder"] = 20; G.res["fish"] = 80; G.res["grain"] = 80
+	for p in G.people: G.assign(int(p["id"]), "")
 	G.talers += 300
 	G.call_kozak(); G.call_kozak()
 	var before := G.people.size()
@@ -64,7 +66,7 @@ func _ready() -> void:
 	G.start_expedition("war", 3)
 	guard = 0
 	while not G.expeditions.is_empty() and guard < 100:
-		G.advance(900)
+		G.advance(1800)
 		for p in G.popups:
 			if p["type"] == "event":
 				print("     подія в поході: ", p["event"], " -> ", G.resolve(p["event"], 0, int(p.get("exp", -1))).left(60))
@@ -105,6 +107,39 @@ func _ready() -> void:
 	var summ = G.popups.filter(func(p): return p["type"] == "summary")
 	_check(not summ.is_empty(), "офлайн-підсумок: %s" % str(summ[0] if not summ.is_empty() else ""))
 	print("     ставок готово після офлайну: %.1f" % G.buildings["stavok"]["ready"])
+	# сезони
+	G.reset_save(); G.popups.clear()
+	_check(G.yield_known() and G.season_name() == "Весна", "перший сезон відомий: %s" % G.season_text())
+	G.advance(G.SEASON_H * 3600 + 60)
+	_check(G.season_name() == "Літо", "новий сезон: %s" % G.season_text())
+	_check(not G.yield_known() or G.season_idx == 0, "врожай літа поки невідомий")
+	G.advance(G.REVEAL_H * 3600)
+	_check(G.yield_known(), "через добу врожай відомий: %s" % G.season_text())
+	G.advance(G.SEASON_H * 3600 * 2)
+	_check(G.is_winter() and G.season_mult("pole") == G.WINTER_MULT and G.season_mult("stavok") == 1.0, "зима: поле ×%.1f, ставок ×1" % G.season_mult("pole"))
+	# ворожка
+	G.chervintsi = 100
+	G.buy_vorozhka()
+	_check(G.has_vorozhka() and G.lyho > 0, "ворожка на хуторі, лихо %d" % int(G.lyho))
+	var hits := 0
+	for i in 40:
+		G.advance(G.SEASON_H * 3600)
+		if not G.is_winter():
+			if G.season_forecast == G.season_yield: hits += 1
+	_check(hits >= 18, "ворожка вгадує здебільшого: %d із ~30" % hits)
+	var vz = G.people.filter(func(p): return p["kind"] == "vorozhka")[0]
+	G.assign(int(vz["id"]), "stavok")
+	_check(vz["job"] == "", "ворожку не можна поставити на роботу")
+	# їдять з тоні, коли комора порожня
+	G.reset_save(); G.popups.clear()
+	G.start_build("stavok"); G.advance(200)
+	G.assign(int(G.people[1]["id"]), "stavok")
+	G.advance(3600 * 3)
+	G.res["fish"] = 0; G.res["grain"] = 0
+	var r0: float = G.buildings["stavok"]["ready"]
+	var lad1 := G.lad
+	G.advance(3600)
+	_check(G.lad >= lad1 - 0.1 and G.res["fish"] < 1.0, "голодні їдять просто з тоні (лад не впав)")
 	# зміни, настрій, утома
 	G.reset_save(); G.popups.clear()
 	G.start_build("stavok"); G.advance(200)

@@ -13,7 +13,7 @@ const START_CHERVINTSI := 20
 const START_RES := {"fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0}
 const LEVEL_MULT := [1.0, 1.3, 1.7]
 const READY_CAP_HOURS := 4.0        # скільки годин виробництва вміщає будівля, поки не зберуть
-const FOOD_PER_PERSON_H := 0.5
+const FOOD_PER_PERSON_H := 1.0
 const WAGE_PER_DAY := 2.0           # платня наймита
 const LAD_BASE := 60.0
 const LAD_RECOVERY_H := 0.5
@@ -34,6 +34,15 @@ const SHIFT_H := 4.0                # довжина зміни (повинно�
 const FATIGUE := [1.0, 1.0, 1.0, 0.9, 0.8, 0.7]   # за кількістю змін поспіль на одній роботі
 const EVENT_ONLINE_MIN := [20.0, 40.0]  # хвилини ігрового часу між подіями під час гри
 const FIRST_EVENT_MIN := 6.0
+const SEASON_H := 168.0             # сезон = тиждень реального часу
+const SEASON_NAMES := ["Весна", "Літо", "Осінь", "Зима"]
+const YIELD := {"good": {"name": "врожайний", "mult": 1.3, "w": 1.0},
+	"normal": {"name": "звичайний", "mult": 1.0, "w": 2.0},
+	"bad": {"name": "неврожайний", "mult": 0.7, "w": 1.0}}
+const WINTER_MULT := 0.6            # взимку поле, пасіка й кошара дають менше, і це відомо наперед
+const REVEAL_H := 24.0              # без ворожки врожайність видно після першої доби сезону
+const WAR_TALERS_PER := 150
+const WAR_VPLYV_PER := 6
 
 # --- Дані ---
 var RES: Dictionary = {}
@@ -69,6 +78,11 @@ var shift_end := 0.0
 var shift_no := 1
 var deeds_claimed: Dictionary = {}
 var event_timer := 0.0
+var season_idx := 0
+var season_end := 0.0
+var season_yield := "normal"
+var season_forecast := ""        # що сказала ворожка ("" — не ворожила)
+var lyho := 0.0                  # приховане лихо (для знаків, наступний крок)
 
 var _event_acc := 0.0
 var _save_acc := 0.0
@@ -137,6 +151,11 @@ func new_game() -> void:
 	shift_no = 1
 	deeds_claimed = {}
 	event_timer = FIRST_EVENT_MIN * 60.0
+	season_idx = 0
+	season_end = clock + SEASON_H * 3600.0
+	season_yield = "normal"
+	season_forecast = "normal"   # перший сезон: старі люди кажуть, рік буде звичайний
+	lyho = 0.0
 	popups = []
 	popups.append({"type": "intro"})
 	changed.emit()
@@ -151,6 +170,8 @@ func save_game() -> void:
 		"goal_index": goal_index, "stats": stats, "market": market, "feast_ready_at": feast_ready_at,
 		"events_seen": events_seen, "next_id": next_id,
 		"shift_end": shift_end, "shift_no": shift_no, "deeds_claimed": deeds_claimed, "event_timer": event_timer,
+		"season_idx": season_idx, "season_end": season_end, "season_yield": season_yield,
+		"season_forecast": season_forecast, "lyho": lyho,
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
@@ -175,6 +196,11 @@ func load_game() -> bool:
 		for k in ["mood", "last_job"]:
 			if not p.has(k): p[k] = "normal" if k == "mood" else ""
 		p["streak"] = int(p.get("streak", 0))
+	season_idx = int(d.get("season_idx", 0)); season_end = d.get("season_end", clock + SEASON_H * 3600.0)
+	season_yield = d.get("season_yield", "normal"); season_forecast = d.get("season_forecast", "normal")
+	lyho = d.get("lyho", 0.0)
+	for b in buildings:
+		_normalize_slots(b)
 	for b in buildings:
 		buildings[b]["level"] = int(buildings[b]["level"])
 		buildings[b]["build_to"] = int(buildings[b]["build_to"])
@@ -252,16 +278,25 @@ func _sim(sec: float) -> void:
 		if bd["build_until"] > 0.0 and clock >= bd["build_until"]:
 			bd["level"] = bd["build_to"]
 			bd["build_until"] = 0.0
+			_normalize_slots(b)
 			log_msg("Збудовано: %s (рівень %d)." % [BUILD[b]["name"], bd["level"]])
 			changed.emit()
 
-	# Їжа
+	# Їжа (якщо в коморі порожньо, їдять просто з тоні й поля)
 	var need := home_count() * FOOD_PER_PERSON_H * h
 	var food: float = res["fish"] + res["grain"]
+	if food < need:
+		for b in ["stavok", "pole"]:
+			var take: float = minf(buildings[b]["ready"], need - food)
+			buildings[b]["ready"] -= take
+			res[BUILD[b]["produces"]] += take
+			food += take
 	if food >= need:
 		var share_f: float = res["fish"] / maxf(food, 0.0001)
 		res["fish"] -= need * share_f
 		res["grain"] -= need * (1.0 - share_f)
+		res["fish"] = maxf(0.0, res["fish"])
+		res["grain"] = maxf(0.0, res["grain"])
 		lad = move_toward(lad, lad_target(), LAD_RECOVERY_H * h)
 	else:
 		res["fish"] = 0.0
@@ -295,6 +330,11 @@ func _sim(sec: float) -> void:
 	for e in expeditions.duplicate():
 		if not e["waiting"] and clock >= e["end"]:
 			_finish_expedition(e)
+
+	# Сезон
+	while clock >= season_end:
+		season_end += SEASON_H * 3600.0
+		_new_season()
 
 	# Зміна
 	while clock >= shift_end:
@@ -357,7 +397,9 @@ static func fmt_time(sec: float) -> String:
 	var m := int(ceil(sec / 60.0))
 	if m < 60:
 		return "%d хв" % m
-	return "%d год %02d хв" % [m / 60, m % 60]
+	if m < 48 * 60:
+		return "%d год %02d хв" % [m / 60, m % 60]
+	return "%d д %d год" % [m / 1440, (m % 1440) / 60]
 
 
 # ================= Люди =================
@@ -437,7 +479,7 @@ func trait_names(p: Dictionary) -> String:
 
 
 func kind_name(k: String) -> String:
-	return {"hero": "господар", "kozak": "козак", "naimyt": "наймит"}.get(k, k)
+	return {"hero": "господар", "kozak": "козак", "naimyt": "наймит", "vorozhka": "ворожка"}.get(k, k)
 
 
 func trait_mult(p: Dictionary, b: String) -> float:
@@ -535,21 +577,69 @@ func workers(b: String) -> Array:
 	return out
 
 
-func slots(b: String) -> int:
+func base_slots(b: String) -> int:
 	var lvl: int = buildings[b]["level"]
-	if lvl <= 0 or not BUILD[b].has("slots"):
+	if lvl <= 0 or not BUILD[b].has("base"):
 		return 0
-	return int(BUILD[b]["slots"][lvl - 1])
+	return int(BUILD[b]["base"][lvl - 1])
+
+
+func extra_slots(b: String) -> int:
+	var lvl: int = buildings[b]["level"]
+	if lvl <= 0 or not BUILD[b].has("extra"):
+		return 0
+	return int(BUILD[b]["extra"][lvl - 1])
+
+
+func slots(b: String) -> int:
+	return base_slots(b) + extra_slots(b)
+
+
+func workers_in(b: String, slot: String) -> Array:
+	return workers(b).filter(func(p): return p.get("slot", "base") == slot)
+
+
+## Основні місця заповнюються першими; якщо основне звільнилось, туди переходить хтось із додаткових.
+func _normalize_slots(b: String) -> void:
+	var ws := workers(b)
+	var base_n := 0
+	for p in ws:
+		if p.get("slot", "") == "base":
+			base_n += 1
+	for p in ws:
+		if not p.has("slot") or p["slot"] == "":
+			p["slot"] = "extra"
+	for p in ws:
+		if base_n < base_slots(b) and p["slot"] == "extra":
+			p["slot"] = "base"
+			base_n += 1
+	for p in ws:
+		if base_n > base_slots(b) and p["slot"] == "base":
+			p["slot"] = "extra"
+			base_n -= 1
 
 
 func assign(pid: int, b: String) -> void:
 	var p = person_by_id(pid)
-	if p == null or p["away"]:
+	if p == null or p["away"] or p["kind"] == "vorozhka":
 		return
 	if b != "" and workers(b).size() >= slots(b):
 		return
+	var old: String = p["job"]
 	p["job"] = b
+	p["slot"] = ""
+	if b != "":
+		p["slot"] = "base" if workers_in(b, "base").filter(func(x): return x != p).size() < base_slots(b) else "extra"
+	if old != "" and old != b:
+		_normalize_slots(old)
 	changed.emit()
+
+
+## Хто може піти в похід: без роботи або з додаткового місця.
+func can_go(p: Dictionary) -> bool:
+	if p["away"] or p["kind"] == "vorozhka":
+		return false
+	return p["job"] == "" or p.get("slot", "") == "extra"
 
 
 # ================= Будівлі =================
@@ -562,7 +652,7 @@ func building_rate(b: String) -> float:
 	var r := 0.0
 	for p in workers(b):
 		r += base * work_mult(p, b)
-	return r * LEVEL_MULT[bd["level"] - 1] * lad_mult()
+	return r * LEVEL_MULT[bd["level"] - 1] * lad_mult() * season_mult(b)
 
 
 func ready_cap(b: String) -> float:
@@ -791,7 +881,7 @@ func free_people() -> Array:
 
 ## Хто піде в похід: спершу ті, хто без роботи, потім решта.
 func pick_party(n: int, kind: String) -> Array:
-	var cand := free_people()
+	var cand := free_people().filter(func(p): return can_go(p))
 	cand.sort_custom(func(a, b):
 		var sa := _party_score(a, kind)
 		var sb := _party_score(b, kind)
@@ -832,8 +922,10 @@ func expedition_reason(kind: String, n: int) -> String:
 	var place: Dictionary = PLACES["crimea" if kind == "trade" else "pokhid"]
 	if n < int(place["min_people"]):
 		return "Потрібно щонайменше %d людей" % int(place["min_people"])
-	if free_people().size() < n:
-		return "Стільки вільних людей немає"
+	if free_people().filter(func(p): return can_go(p)).size() < n:
+		return "Стільки людей без роботи чи з додаткових місць немає"
+	if res["fish"] + res["grain"] < supplies_need(kind, n):
+		return "Бракує харчу в дорогу: треба %d риби чи зерна" % supplies_need(kind, n)
 	if kind == "trade" and trade_cargo(n).is_empty():
 		return "Нема чого везти: потрібні мед або вовна"
 	if kind == "war":
@@ -850,10 +942,20 @@ func start_expedition(kind: String, n: int) -> void:
 	var place: Dictionary = PLACES["crimea" if kind == "trade" else "pokhid"]
 	var party := pick_party(n, kind)
 	var ids: Array = []
+	var jobs := {}
 	for p in party:
+		jobs[p["job"]] = true
 		p["away"] = true
 		p["job"] = ""
+		p["slot"] = ""
 		ids.append(p["id"])
+	for b in jobs:
+		if b != "":
+			_normalize_slots(b)
+	var need := float(supplies_need(kind, n))
+	var from_fish := minf(res["fish"], need)
+	res["fish"] -= from_fish
+	res["grain"] = maxf(0.0, res["grain"] - (need - from_fish))
 	var cargo := {}
 	if kind == "trade":
 		cargo = trade_cargo(n)
@@ -934,8 +1036,8 @@ func _finish_expedition(e: Dictionary) -> void:
 			dead_names.append(victims[i]["name"])
 			people.erase(victims[i])
 			party.erase(victims[i])
-		var got := int(60 * e["people"].size() * randf_range(0.7, 1.3) * float(e["mult"]))
-		var vp: int = 4 * e["people"].size()
+		var got := int(WAR_TALERS_PER * e["people"].size() * randf_range(0.7, 1.3) * float(e["mult"]))
+		var vp: int = WAR_VPLYV_PER * e["people"].size()
 		talers += got
 		vplyv += vp
 		lines.append("Здобич: [b]%d талерів[/b], вплив +%d." % [got, vp])
@@ -1165,3 +1267,99 @@ func deeds_ready() -> int:
 		if deed_done(d) and not deeds_claimed.has(d["id"]):
 			n += 1
 	return n
+
+
+# ================= Сезони =================
+
+func supplies_need(kind: String, n: int) -> int:
+	var pl: Dictionary = PLACES["crimea" if kind == "trade" else "pokhid"]
+	return int(ceil(n * float(pl["hours"]) * FOOD_PER_PERSON_H))
+
+
+func season_name() -> String:
+	return SEASON_NAMES[season_idx % 4]
+
+
+func is_winter() -> bool:
+	return season_idx % 4 == 3
+
+
+func season_start() -> float:
+	return season_end - SEASON_H * 3600.0
+
+
+func yield_known() -> bool:
+	return season_idx == 0 or is_winter() or clock - season_start() >= REVEAL_H * 3600.0
+
+
+func season_mult(b: String) -> float:
+	if not BUILD[b].get("seasonal", false):
+		return 1.0
+	if is_winter():
+		return WINTER_MULT
+	return float(YIELD[season_yield]["mult"])
+
+
+func season_text() -> String:
+	if is_winter():
+		return "%s · зимівля (поле, пасіка, кошара ×%.1f)" % [season_name(), WINTER_MULT]
+	if yield_known():
+		return "%s · рік %s" % [season_name(), YIELD[season_yield]["name"]]
+	if season_forecast != "":
+		return "%s · ворожка каже: %s" % [season_name(), YIELD[season_forecast]["name"]]
+	return "%s · врожай ще невідомий" % season_name()
+
+
+func _roll_yield() -> String:
+	var total := 0.0
+	for k in YIELD:
+		total += float(YIELD[k]["w"])
+	var r := randf() * total
+	for k in YIELD:
+		r -= float(YIELD[k]["w"])
+		if r <= 0.0:
+			return k
+	return "normal"
+
+
+func has_vorozhka() -> bool:
+	for p in people:
+		if p["kind"] == "vorozhka":
+			return true
+	return false
+
+
+func _new_season() -> void:
+	season_idx += 1
+	season_yield = "normal" if is_winter() else _roll_yield()
+	season_forecast = ""
+	var text := ""
+	if is_winter():
+		text = "Прийшла зима. Поле, пасіка й кошара дають менше. Хто має запаси, той і зимує."
+	elif has_vorozhka():
+		var acc: float = PLACES["vorozhka"]["accuracy"]
+		if randf() < acc:
+			season_forecast = season_yield
+		else:
+			var others := YIELD.keys().filter(func(k): return k != season_yield)
+			season_forecast = others[randi() % others.size()]
+		text = "Настала %s. Ворожка довго дивилась на воду, а тоді сказала: «Рік буде %s»." % [season_name().to_lower(), YIELD[season_forecast]["name"]]
+	else:
+		text = "Настала %s. Яким буде врожай, покажуть перші збори." % season_name().to_lower()
+	log_msg("Новий сезон: %s." % season_name())
+	popups.append({"type": "result", "title": season_name(), "text": text})
+	popup_ready.emit()
+	changed.emit()
+
+
+func buy_vorozhka() -> void:
+	var cost: int = PLACES["vorozhka"]["cost"]
+	if chervintsi < cost or free_housing() <= 0 or has_vorozhka():
+		return
+	chervintsi -= cost
+	_add_person({"name": "Ворожка Мотря", "kind": "vorozhka", "traits": []})
+	lyho += 25.0
+	if not is_winter() and not yield_known() and season_forecast == "":
+		season_forecast = season_yield if randf() < float(PLACES["vorozhka"]["accuracy"]) else "normal"
+	log_msg("На хуторі оселилась ворожка.")
+	changed.emit()

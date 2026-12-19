@@ -5,7 +5,7 @@ extends Control
 
 const KhutirView := preload("res://scripts/khutir_view.gd")
 const W := 720.0
-const TOP_H := 120.0
+const TOP_H := 150.0
 const VIEW_H := 800.0
 const NAV_H := 104.0
 const H := 1280.0
@@ -442,7 +442,8 @@ func _refresh_top() -> void:
 	var goods := "[color=%s]Риба[/color] %s  [color=%s]Зерно[/color] %s  [color=%s]Мед[/color] %s  [color=%s]Вовна[/color] %s  [color=%s]Порох[/color] %s  [color=%s]/ %d[/color]" % [
 		m, _num(r["fish"]), m, _num(r["grain"]), m, _num(r["honey"]), m, _num(r["wool"]), m, _num(r["powder"]), m, store]
 	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.shift_end - G.clock)]
-	var t := "%s\n%s\n%s" % [rank_line, res_line, goods]
+	var season_line := "[color=%s]%s[/color]   [color=%s]ще %s[/color]" % [_hex(C_GOLD) if G.yield_known() else _hex(C_TEXT), G.season_text(), m, G.fmt_time(G.season_end - G.clock)]
+	var t := "%s\n%s\n%s\n%s" % [rank_line, season_line, res_line, goods]
 	if top_bar.text != t:
 		top_bar.text = t
 
@@ -497,20 +498,20 @@ func _building_panel(id: String) -> void:
 	if id == "varta":
 		panel_box.add_child(_live(_label("", 22), func(): return "Оборона хутора: %d (варта + порох до 10)" % int(G.defense())))
 
+	if G.BUILD[id].get("seasonal", false):
+		var sm := G.season_mult(id)
+		var stxt := "Сезон: ×%.1f" % sm if G.yield_known() else "Сезон: врожай ще невідомий"
+		panel_box.add_child(_label(stxt, 20, C_GOOD if sm > 1.0 and G.yield_known() else (C_BAD if sm < 1.0 and G.yield_known() else C_MUTED)))
 	if G.slots(id) > 0:
 		var ws: Array = G.workers(id)
-		panel_box.add_child(_label("Працюють %d з %d:" % [ws.size(), G.slots(id)], 22, C_MUTED))
-		var flow := HFlowContainer.new()
-		flow.add_theme_constant_override("h_separation", 8)
-		flow.add_theme_constant_override("v_separation", 8)
-		for p in ws:
-			var pid: int = int(p["id"])
-			var chip := _button("%s · ×%.1f  ×" % [p["name"].get_slice(" ", 0), G.work_mult(p, id)], func(): G.assign(pid, ""))
-			chip.tooltip_text = "%s, змін поспіль: %d. Натисни, щоб зняти з роботи" % [G.mood_name(p), G.streak_for(p, id)]
-			flow.add_child(chip)
-		if ws.size() < G.slots(id):
-			flow.add_child(_button("+ Поставити людину", func(): _pick_worker(id)))
-		panel_box.add_child(flow)
+		for slot in ["base", "extra"]:
+			var cap := G.base_slots(id) if slot == "base" else G.extra_slots(id)
+			if cap <= 0:
+				continue
+			var in_slot: Array = G.workers_in(id, slot)
+			var hdr := "Основні місця %d з %d" % [in_slot.size(), cap] if slot == "base" else "Додаткові місця %d з %d · звідси можна йти в похід" % [in_slot.size(), cap]
+			panel_box.add_child(_label(hdr, 20, C_MUTED))
+			panel_box.add_child(_worker_flow(id, in_slot, slot == "extra" or G.extra_slots(id) == 0))
 		var notes: Array[String] = []
 		for p in ws:
 			var bits: Array[String] = []
@@ -527,6 +528,20 @@ func _building_panel(id: String) -> void:
 		_build_button(id, "Покращити до %d" % (bd["level"] + 1))
 
 
+func _worker_flow(id: String, ws: Array, with_add: bool) -> HFlowContainer:
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 8)
+	flow.add_theme_constant_override("v_separation", 8)
+	for p in ws:
+		var pid: int = int(p["id"])
+		var chip := _button("%s · ×%.1f  ×" % [p["name"].get_slice(" ", 0), G.work_mult(p, id)], func(): G.assign(pid, ""))
+		chip.tooltip_text = "%s, змін поспіль: %d. Натисни, щоб зняти з роботи" % [G.mood_name(p), G.streak_for(p, id)]
+		flow.add_child(chip)
+	if with_add and G.workers(id).size() < G.slots(id):
+		flow.add_child(_button("+ Поставити людину", func(): _pick_worker(id)))
+	return flow
+
+
 func _build_button(id: String, verb: String) -> void:
 	var cost := G.build_cost(id)
 	var t := G.fmt_time(G.build_time(id))
@@ -539,7 +554,7 @@ func _build_button(id: String, verb: String) -> void:
 func _pick_worker(id: String) -> void:
 	var choices: Array = []
 	for p in G.people:
-		if p["away"] or p["job"] == id:
+		if p["away"] or p["job"] == id or p["kind"] == "vorozhka":
 			continue
 		var pid: int = int(p["id"])
 		var m := G.work_mult(p, id)
@@ -661,6 +676,13 @@ func _people_sheet() -> void:
 		var name_l := _title(p["name"], 26, C_TEXT)
 		v.add_child(name_l)
 		var status: String = "у поході" if p["away"] else ("робота: " + G.BUILD[p["job"]]["name"].to_lower() if p["job"] != "" else "без роботи")
+		if p["kind"] == "vorozhka":
+			v.add_child(_label("ворожка · не працює", 20, C_MUTED))
+			var vd := _label(G.PLACES["vorozhka"]["desc"], 20, Color("#d9c189"))
+			vd.add_theme_font_override("font", serif)
+			v.add_child(vd)
+			sheet_box.add_child(card)
+			continue
 		v.add_child(_label("%s · %s" % [G.kind_name(p["kind"]), status], 20, C_MUTED))
 		if not p["away"]:
 			var md: Dictionary = G.MOODS[p["mood"]]
@@ -739,6 +761,20 @@ func _map_sheet() -> void:
 		sheet_box.add_child(_label("У хаті немає місця. Розбудуй хату.", 20, C_BAD))
 	sheet_box.add_child(_live(_button("Покликати інших · 2 червінці", func(): G.reroll_market()), Callable(), func(): return G.chervintsi < 2))
 
+	# Ворожка
+	var vz: Dictionary = G.PLACES["vorozhka"]
+	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_title(vz["name"], 26))
+	var vdesc := _label(vz["desc"], 20, Color("#d9c189"))
+	vdesc.add_theme_font_override("font", serif)
+	sheet_box.add_child(vdesc)
+	sheet_box.add_child(_label("Не працює, але на початку кожного сезону передбачає врожай. Займає місце в хаті.", 20, C_MUTED))
+	if G.has_vorozhka():
+		sheet_box.add_child(_label("Вона вже живе на твоєму хуторі.", 20, C_MUTED))
+	else:
+		sheet_box.add_child(_live(_button("Прийняти ворожку · %d червінців" % int(vz["cost"]), func(): G.buy_vorozhka()), Callable(),
+			func(): return G.chervintsi < int(vz["cost"]) or G.free_housing() <= 0))
+
 	# Січ
 	sheet_box.add_child(HSeparator.new())
 	sheet_box.add_child(_title(G.PLACES["sich"]["name"], 28))
@@ -778,6 +814,13 @@ func _expedition_block(kind: String) -> void:
 	minus.custom_minimum_size = Vector2(70, 60)
 	plus.custom_minimum_size = Vector2(70, 60)
 	sheet_box.add_child(_row([minus, n_lbl, plus]))
+	sheet_box.add_child(_live(_rich("", 21), func():
+		var n := trade_n if kind == "trade" else war_n
+		var can := G.free_people().filter(func(p): return G.can_go(p)).size()
+		var need := G.supplies_need(kind, n)
+		var have := int(G.res["fish"] + G.res["grain"])
+		return "Можуть піти (без роботи чи з додаткових місць): [b]%d[/b]\nХарч у дорогу: [b]%d[/b] риби чи зерна, є [color=%s]%d[/color]" % [
+			can, need, _hex(C_GOOD) if have >= need else _hex(C_BAD), have]))
 	if kind == "trade":
 		sheet_box.add_child(_live(_rich("", 21), func():
 			var cargo := G.trade_cargo(trade_n)
@@ -791,7 +834,7 @@ func _expedition_block(kind: String) -> void:
 	else:
 		sheet_box.add_child(_live(_rich("", 21), func():
 			return "Порох: потрібно [b]%d[/b], є %d. Здобич близько [b]%d тал.[/b] і вплив +%d.\nБез бувалого в загоні гинуть частіше." % [
-				war_n * int(pl["powder_per"]), int(G.res["powder"]), 60 * war_n, 4 * war_n]))
+				war_n * int(pl["powder_per"]), int(G.res["powder"]), G.WAR_TALERS_PER * war_n, G.WAR_VPLYV_PER * war_n]))
 	sheet_box.add_child(_live(_button("", func(): G.start_expedition(kind, trade_n if kind == "trade" else war_n)),
 		func(): return "Вирушати · %d год" % int(pl["hours"]),
 		func(): return G.expedition_reason(kind, trade_n if kind == "trade" else war_n) != ""))
