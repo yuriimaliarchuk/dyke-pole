@@ -1,6 +1,24 @@
 extends Node
 ## Прогін логіки хутора без UI. Запуск: відкрити tests/test_runner.tscn і F6 (або headless).
 
+## Екземпляр будівлі певного типу (перший).
+func S(t: String) -> String:
+	return G.first_of(t)
+
+
+## Почати будувати: відбудувати руїну або поставити нову на першому вільному місці.
+func _build(t: String) -> void:
+	var b := G.first_of(t)
+	if b != "" and G.buildings[b]["level"] == 0:
+		G.start_build(b)
+		return
+	for y in G.GRID.y:
+		for x in G.GRID.x:
+			if G.place_reason(t, Vector2i(x, y)) == "":
+				G.place_building(t, Vector2i(x, y))
+				return
+
+
 func _check(cond: bool, what: String) -> void:
 	print(("OK   " if cond else "FAIL ") + what)
 
@@ -9,26 +27,26 @@ func _ready() -> void:
 	G.popups.clear()
 	G.speed = 0.0  # вимикаємо _process
 	_check(G.people.size() == 3, "старт: 3 людини")
-	G.start_build("stavok")
-	_check(G.buildings["stavok"]["build_until"] > 0.0, "ставок будується")
+	_build("stavok")
+	_check(G.buildings[S("stavok")]["build_until"] > 0.0, "ставок будується")
 	G.advance(3 * 60)
-	_check(G.buildings["stavok"]["level"] == 1, "ставок збудовано")
+	_check(G.buildings[S("stavok")]["level"] == 1, "ставок збудовано")
 	G.claim_goal()
 	for p in G.people:
 		if p["kind"] != "naimyt":
-			G.assign(int(p["id"]), "stavok")
-	_check(G.workers("stavok").size() == 2, "двоє на ставку")
+			G.assign(int(p["id"]), S("stavok"))
+	_check(G.workers(S("stavok")).size() == 2, "двоє на ставку")
 	G.claim_goal()
-	print("     ставок: %.1f риби/год" % G.building_rate("stavok"))
+	print("     ставок: %.1f риби/год" % G.building_rate(S("stavok")))
 	G.advance(3600 * 4)
-	var n := G.collect("stavok")
+	var n := G.collect(S("stavok"))
 	_check(n > 0, "зібрано риби: %d" % n)
 	G.advance(3600 * 3)
-	G.collect("stavok")
+	G.collect(S("stavok"))
 	_check(G.goal_done(), "завдання «30 риби» виконано: %s" % str(G.goal_progress(G.current_goal())))
 	G.claim_goal()
 	G.talers += 200
-	G.start_build("pole")
+	_build("pole")
 	G.advance(15 * 60)
 	G.claim_goal()
 	G.sell("fish", 40)
@@ -94,7 +112,7 @@ func _ready() -> void:
 	# сейв / завантаження / офлайн
 	G.lad = 60.0; G.res["fish"] = 100
 	for p in G.people:
-		if p["kind"] == "hero": G.assign(int(p["id"]), "stavok")
+		if p["kind"] == "hero": G.assign(int(p["id"]), S("stavok"))
 	G.save_game()
 	var t := G.talers
 	var f := FileAccess.open(G.SAVE_PATH, FileAccess.READ)
@@ -106,7 +124,7 @@ func _ready() -> void:
 	_check(G.talers >= t - 3, "талери збереглись (мінус платня за офлайн): %d" % G.talers)
 	var summ = G.popups.filter(func(p): return p["type"] == "summary")
 	_check(not summ.is_empty(), "офлайн-підсумок: %s" % str(summ[0] if not summ.is_empty() else ""))
-	print("     ставок готово після офлайну: %.1f" % G.buildings["stavok"]["ready"])
+	print("     ставок готово після офлайну: %.1f" % G.buildings[S("stavok")]["ready"])
 	# сезони
 	G.reset_save(); G.popups.clear()
 	_check(G.yield_known() and G.season_name() == "Весна", "перший сезон відомий: %s" % G.season_text())
@@ -128,21 +146,21 @@ func _ready() -> void:
 			if G.season_forecast == G.season_yield: hits += 1
 	_check(hits >= 18, "ворожка вгадує здебільшого: %d із ~30" % hits)
 	var vz = G.people.filter(func(p): return p["kind"] == "vorozhka")[0]
-	G.assign(int(vz["id"]), "stavok")
+	G.assign(int(vz["id"]), S("stavok"))
 	_check(vz["job"] == "", "ворожку не можна поставити на роботу")
 	# їдять з тоні, коли комора порожня
 	G.reset_save(); G.popups.clear()
-	G.start_build("stavok"); G.advance(200)
-	G.assign(int(G.people[1]["id"]), "stavok")
+	_build("stavok"); G.advance(200)
+	G.assign(int(G.people[1]["id"]), S("stavok"))
 	G.advance(3600 * 3)
 	G.res["fish"] = 0; G.res["grain"] = 0; G.res["kharch"] = 0
-	for p in G.people: if p["job"] == "kukhnia": G.assign(int(p["id"]), "")
+	for p in G.people: if p["job"] == S("kukhnia"): G.assign(int(p["id"]), "")
 	var lad1 := G.lad
 	G.advance(3600)
 	_check(G.eating_raw and G.lad > lad1 - 2.0, "без харчу їдять сировину з тоні: лад %.1f -> %.1f" % [lad1, G.lad])
 	# кухня
 	G.reset_save(); G.popups.clear()
-	_check(G.buildings["kukhnia"]["level"] == 1 and G.workers("kukhnia").size() == 1, "кухня з кухарем на старті")
+	_check(G.buildings[S("kukhnia")]["level"] == 1 and G.workers(S("kukhnia")).size() == 1, "кухня з кухарем на старті")
 	G.res["fish"] = 50; G.res["kharch"] = 0
 	G.advance(3600 * 2)
 	_check(G.res["kharch"] > 0.5 and G.res["fish"] < 50, "юшка: риба -> харч (харч %.1f, риба %.1f)" % [G.res["kharch"], G.res["fish"]])
@@ -152,8 +170,8 @@ func _ready() -> void:
 	_check(G.res["grain"] < g0 and G._kulish_active and G.lad_target() > G.LAD_BASE, "куліш бере і рибу, і зерно, лад-ціль %.0f" % G.lad_target())
 	# заготівля
 	G.talers = 999; G.vplyv = 40
-	G.start_build("zahotivlia"); G.advance(31 * 60)
-	G.assign(int(G.people[0]["id"]), "zahotivlia")
+	_build("zahotivlia"); G.advance(31 * 60)
+	G.assign(int(G.people[0]["id"]), S("zahotivlia"))
 	G.res["fish"] = 40; G.res["pryp"] = 0
 	G.advance(3600)
 	_check(G.res["pryp"] < 0.01, "заготівля не сушить, поки не скажеш")
@@ -164,31 +182,31 @@ func _ready() -> void:
 	_check(G.expedition_reason("trade", 2).begins_with("Бракує припасів"), "похід вимагає припасів: %s" % G.expedition_reason("trade", 2))
 	# зміни, настрій, утома
 	G.reset_save(); G.popups.clear()
-	G.start_build("stavok"); G.advance(200)
+	_build("stavok"); G.advance(200)
 	var hero = G.people[0]
-	G.assign(int(hero["id"]), "stavok")
+	G.assign(int(hero["id"]), S("stavok"))
 	var sn := G.shift_no
 	G.advance(G.SHIFT_H * 3600 + 10)
 	_check(G.shift_no == sn + 1, "нова зміна: №%d" % G.shift_no)
 	var moods := {}
-	G.assign(int(G.people[1]["id"]), "stavok")
+	G.assign(int(G.people[1]["id"]), S("stavok"))
 	for i in 20:
 		G.advance(G.SHIFT_H * 3600)
 		for p in G.people: moods[p["mood"]] = true
 	_check(moods.size() >= 3, "настрої трапляються різні: %s" % str(moods.keys()))
 	G.assign(int(G.people[1]["id"]), "")
-	_check(hero["slot"] == "base" and hero["streak"] == 0 and G.work_mult(hero, "stavok") == G.trait_mult(hero, "stavok"), "основне місце: без утоми й настрою (×%.2f)" % G.work_mult(hero, "stavok"))
+	_check(hero["slot"] == "base" and hero["streak"] == 0 and G.work_mult(hero, S("stavok")) == G.trait_mult(hero, S("stavok")), "основне місце: без утоми й настрою (×%.2f)" % G.work_mult(hero, S("stavok")))
 	var ost = G.people[1]
-	G.assign(int(ost["id"]), "stavok")
+	G.assign(int(ost["id"]), S("stavok"))
 	_check(ost["slot"] == "base" and hero["slot"] == "extra", "рибалка займає основне місце, господар переходить на додаткове")
-	G.assign(int(ost["id"]), ""); G.assign(int(hero["id"]), "stavok"); G.assign(int(ost["id"]), "stavok")
+	G.assign(int(ost["id"]), ""); G.assign(int(hero["id"]), S("stavok")); G.assign(int(ost["id"]), S("stavok"))
 	ost = hero
 	for i in 6: G.advance(G.SHIFT_H * 3600)
-	_check(ost["streak"] >= 5 and G.fatigue_mult(ost, "stavok") < 1.0, "додаткове місце втомлює: змін %d, ×%.1f" % [ost["streak"], G.fatigue_mult(ost, "stavok")])
-	_check(G.fatigue_mult(hero, "pole") == 1.0, "інша робота без утоми")
+	_check(ost["streak"] >= 5 and G.fatigue_mult(ost, S("stavok")) < 1.0, "додаткове місце втомлює: змін %d, ×%.1f" % [ost["streak"], G.fatigue_mult(ost, S("stavok"))])
+	_check(G.fatigue_mult(hero, S("pole")) == 1.0, "інша робота без утоми")
 	G.assign(int(G.people[2]["id"]), "")
-	G.auto_shift("stavok")
-	_check(G.workers_in("stavok", "extra").size() == 1, "«Розставити на зміну» заповнює додаткові місця")
+	G.auto_shift(S("stavok"))
+	_check(G.workers_in(S("stavok"), "extra").size() == 1, "«Розставити на зміну» заповнює додаткові місця")
 	G.assign(int(hero["id"]), ""); G.advance(G.SHIFT_H * 3600)
 	_check(hero["streak"] == 0, "відпочив: утома скинута, настрій %s" % hero["mood"])
 	# події під час гри
@@ -210,5 +228,39 @@ func _ready() -> void:
 	_check(G.deed_done(d0), "велика справа «%s» виконана" % d0["title"])
 	G.claim_deed(d0["id"])
 	_check(G.deeds_claimed.has(d0["id"]), "нагорода за справу отримана, червінці %d" % G.chervintsi)
+	# розміщення на сітці
+	G.reset_save(); G.popups.clear()
+	_check(G.buildings.size() == 4 and G.T(S("stavok")) == "stavok", "старт: хата, комора, кухня й руїна ставка на сітці")
+	_check(G.place_reason("stavok", Vector2i(10, 4)) != "", "ставок не можна посеред степу: %s" % G.place_reason("stavok", Vector2i(10, 4)))
+	_check(G.place_reason("pole", Vector2i(11, 3)) == "", "поле на ріллі можна")
+	_check(G.place_reason("hata", Vector2i(11, 3)) != "", "хату на ріллі не можна: %s" % G.place_reason("hata", Vector2i(11, 3)))
+	_check(G.place_reason("hata", Vector2i(7, 8)) == "Місце зайняте", "на зайняте місце не можна")
+	G.talers = 2000
+	_check(G.new_build_reason("pasika") != "", "пасіка ще закрита: %s" % G.new_build_reason("pasika"))
+	var h2 := G.place_building("hata", Vector2i(3, 3))
+	_check(h2 == "", "другу хату молодому козаку не можна: %s" % G.new_build_reason("hata"))
+	G.vplyv = 40
+	h2 = G.place_building("hata", Vector2i(3, 3))
+	_check(h2 != "", "господар ставить другу хату")
+	G.advance(25 * 60)
+	_check(G.housing() == 8, "дві хати: %d місць" % G.housing())
+	var p2 := G.place_building("pole", Vector2i(11, 3))
+	G.advance(15 * 60)
+	G.assign(int(G.people[0]["id"]), p2)
+	_check(G.workers(p2).size() == 1 and G.building_rate(p2) > 0.0, "люди працюють на новому полі")
+	# перенесення старого сейву (будівлі за типами)
+	G.reset_save(); G.popups.clear()
+	var old := {}
+	for bt in G.BUILD:
+		old[bt] = {"level": 0, "ready": 0.0, "build_until": 0.0, "build_to": 0}
+	old["hata"]["level"] = 2; old["komora"]["level"] = 1; old["kukhnia"]["level"] = 1
+	old["stavok"]["level"] = 1; old["stavok"]["ready"] = 12.0; old["pole"]["level"] = 1
+	G.buildings = old
+	G.people[0]["job"] = "stavok"; G.people[2]["job"] = "kukhnia"
+	G._migrate_buildings()
+	var st := G.first_of("stavok")
+	_check(st != "" and G.buildings[st]["level"] == 1 and G.buildings[st]["ready"] == 12.0, "старий сейв: ставок перенесено з готовою рибою")
+	_check(G.people[0]["job"] == st and G.T(G.people[2]["job"]) == "kukhnia", "старий сейв: люди лишились на своїх роботах")
+	_check(G.max_level("hata") == 2 and G.first_of("pole") != "" and G.first_of("pasika") == "", "старий сейв: рівні збережено, незбудоване не з'явилось")
 	G.reset_save()
 	get_tree().quit()

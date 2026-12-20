@@ -62,6 +62,9 @@ var EVENTS: Array = []
 var GOALS: Array = []
 var MOODS: Dictionary = {}
 var DEEDS: Array = []
+var TERRAIN: Array = []          # рядки сітки: . трава, w вода, p рілля, t ліс
+var CELL := 64
+var GRID := Vector2i(18, 22)
 
 # --- Стан ---
 var clock := 0.0                 # ігровий час, секунди
@@ -116,6 +119,10 @@ func _ready() -> void:
 	GOALS = _load_json("res://data/goals.json")
 	MOODS = _load_json("res://data/moods.json")
 	DEEDS = _load_json("res://data/deeds.json")
+	var t: Dictionary = _load_json("res://data/terrain.json")
+	TERRAIN = t["rows"]
+	CELL = int(t["cell"])
+	GRID = Vector2i(TERRAIN[0].length(), TERRAIN.size())
 	if not load_game():
 		new_game()
 
@@ -145,19 +152,16 @@ func new_game() -> void:
 	for r in RES:
 		res[r] = float(START_RES.get(r, 0))
 	buildings = {}
-	for b in BUILD:
-		buildings[b] = {"level": 0, "ready": 0.0, "build_until": 0.0, "build_to": 0}
-	buildings["hata"]["level"] = 1
-	buildings["komora"]["level"] = 1
-	buildings["kukhnia"]["level"] = 1
+	next_id = 1
+	for t in START_LAYOUT:
+		_new_building(t, START_LAYOUT[t], 0 if t == "stavok" else 1)
 	kitchen_recipe = "yushka"
 	zahot_mode = "off"
 	people = []
-	next_id = 1
 	_add_person({"name": "Ти", "kind": "hero", "traits": ["pratsovytyi"]})
 	_add_person({"name": "Остап Щука", "kind": "kozak", "traits": ["ribalka"]})
 	var petro := _add_person({"name": "Петро Безштанько", "kind": "naimyt", "traits": ["pyiak"]})
-	petro["job"] = "kukhnia"
+	petro["job"] = first_of("kukhnia")
 	petro["slot"] = "base"
 	expeditions = []
 	goal_index = 0
@@ -223,14 +227,14 @@ func load_game() -> bool:
 	for r in RES:
 		if not res.has(r):
 			res[r] = float(START_RES.get(r, 0))
-	for b in BUILD:
-		if not buildings.has(b):
-			buildings[b] = {"level": 1 if b == "kukhnia" else 0, "ready": 0.0, "build_until": 0.0, "build_to": 0}
-	for b in buildings:
-		_normalize_slots(b)
+	_migrate_buildings()
 	for b in buildings:
 		buildings[b]["level"] = int(buildings[b]["level"])
 		buildings[b]["build_to"] = int(buildings[b]["build_to"])
+		var cl: Array = buildings[b]["cell"]
+		buildings[b]["cell"] = [int(cl[0]), int(cl[1])]
+	for b in buildings:
+		_normalize_slots(b)
 	popups = []
 	# Офлайн-прогрес
 	var away := Time.get_unix_time_from_system() - float(d["saved_real"])
@@ -326,7 +330,7 @@ func _sim(sec: float) -> void:
 	# Виробництво
 	for b in buildings:
 		var bd: Dictionary = buildings[b]
-		if bd["level"] > 0 and BUILD[b].has("produces"):
+		if bd["level"] > 0 and B(b).has("produces"):
 			var rate := building_rate(b)
 			bd["ready"] = minf(bd["ready"] + rate * h, ready_cap(b))
 		# Будівництво
@@ -334,7 +338,7 @@ func _sim(sec: float) -> void:
 			bd["level"] = bd["build_to"]
 			bd["build_until"] = 0.0
 			_normalize_slots(b)
-			log_msg("Збудовано: %s (рівень %d)." % [BUILD[b]["name"], bd["level"]])
+			log_msg("Збудовано: %s (рівень %d)." % [B(b)["name"], bd["level"]])
 			changed.emit()
 
 	# Кухня й заготівля
@@ -509,8 +513,10 @@ func naimyt_count() -> int:
 
 
 func housing() -> int:
-	var lvl: int = buildings["hata"]["level"]
-	return int(BUILD["hata"]["housing"][maxi(0, lvl - 1)])
+	var n := 0
+	for b in of_type("hata", 1):
+		n += int(BUILD["hata"]["housing"][buildings[b]["level"] - 1])
+	return n
 
 
 func free_housing() -> int:
@@ -529,10 +535,11 @@ func kind_name(k: String) -> String:
 
 
 func trait_mult(p: Dictionary, b: String) -> float:
+	var ty := T(b) if buildings.has(b) else b
 	var m := 1.0
 	for t in p["traits"]:
 		var w: Dictionary = TRAITS[t].get("work", {})
-		m *= float(w.get(b, 1.0)) * float(w.get("all", 1.0))
+		m *= float(w.get(ty, 1.0)) * float(w.get("all", 1.0))
 	return m
 
 
@@ -603,7 +610,7 @@ func auto_shift(b: String) -> void:
 		p["slot"] = "extra"
 		free_n -= 1
 	_normalize_slots(b)
-	log_msg("%s: розставили на зміну." % BUILD[b]["name"])
+	log_msg("%s: розставили на зміну." % B(b)["name"])
 	changed.emit()
 
 
@@ -681,16 +688,16 @@ func workers(b: String) -> Array:
 
 func base_slots(b: String) -> int:
 	var lvl: int = buildings[b]["level"]
-	if lvl <= 0 or not BUILD[b].has("base"):
+	if lvl <= 0 or not B(b).has("base"):
 		return 0
-	return int(BUILD[b]["base"][lvl - 1])
+	return int(B(b)["base"][lvl - 1])
 
 
 func extra_slots(b: String) -> int:
 	var lvl: int = buildings[b]["level"]
-	if lvl <= 0 or not BUILD[b].has("extra"):
+	if lvl <= 0 or not B(b).has("extra"):
 		return 0
-	return int(BUILD[b]["extra"][lvl - 1])
+	return int(B(b)["extra"][lvl - 1])
 
 
 func slots(b: String) -> int:
@@ -720,6 +727,8 @@ func assign(pid: int, b: String) -> void:
 	var p = person_by_id(pid)
 	if p == null or p["away"] or p["kind"] == "vorozhka":
 		return
+	if b != "" and (not buildings.has(b) or buildings[b]["level"] <= 0):
+		return
 	if b != "" and workers(b).size() >= slots(b):
 		return
 	var old: String = p["job"]
@@ -744,9 +753,9 @@ func can_go(p: Dictionary) -> bool:
 
 func building_rate(b: String) -> float:
 	var bd: Dictionary = buildings[b]
-	if bd["level"] <= 0 or not (BUILD[b].has("produces") or BUILD[b].has("converts")):
+	if bd["level"] <= 0 or not (B(b).has("produces") or B(b).has("converts")):
 		return 0.0
-	var base: float = BUILD[b]["rate"]
+	var base: float = B(b)["rate"]
 	var r := 0.0
 	for p in workers(b):
 		r += base * work_mult(p, b)
@@ -758,13 +767,15 @@ func ready_cap(b: String) -> float:
 
 
 func storage() -> int:
-	var lvl: int = buildings["komora"]["level"]
-	return int(BUILD["komora"]["storage"][maxi(0, lvl - 1)])
+	var n := 0
+	for b in of_type("komora", 1):
+		n += int(BUILD["komora"]["storage"][buildings[b]["level"] - 1])
+	return maxi(n, 40)
 
 
 func defense() -> float:
 	var d := 0.0
-	for p in workers("varta"):
+	for p in workers_of_type("varta"):
 		var m := 1.0
 		for t in p["traits"]:
 			m *= float(TRAITS[t].get("defense", 1.0))
@@ -774,7 +785,7 @@ func defense() -> float:
 
 func collect(b: String) -> int:
 	var bd: Dictionary = buildings[b]
-	var r: String = BUILD[b].get("produces", "")
+	var r: String = B(b).get("produces", "")
 	if r == "":
 		return 0
 	var room := maxf(0.0, storage() - res[r])
@@ -792,12 +803,12 @@ func build_cost(b: String) -> int:
 	var lvl: int = buildings[b]["level"]
 	if lvl >= 3:
 		return -1
-	return int(BUILD[b]["cost"][lvl])
+	return int(B(b)["cost"][lvl])
 
 
 func build_time(b: String) -> float:
 	var lvl: int = buildings[b]["level"]
-	return float(BUILD[b]["time_min"][mini(lvl, 2)]) * 60.0
+	return float(B(b)["time_min"][mini(lvl, 2)]) * 60.0
 
 
 func build_block_reason(b: String) -> String:
@@ -806,8 +817,8 @@ func build_block_reason(b: String) -> String:
 		return "Уже будується"
 	if bd["level"] >= 3:
 		return "Найвищий рівень"
-	if bd["level"] == 0 and rank_index() < int(BUILD[b]["rank"]):
-		return "Потрібне звання: %s" % RANKS[int(BUILD[b]["rank"])]["name"]
+	if bd["level"] == 0 and rank_index() < type_rank(T(b)):
+		return "Потрібне звання: %s" % RANKS[type_rank(T(b))]["name"]
 	if talers < build_cost(b):
 		return "Бракує талерів"
 	return ""
@@ -820,7 +831,7 @@ func start_build(b: String) -> void:
 	talers -= build_cost(b)
 	bd["build_to"] = bd["level"] + 1
 	bd["build_until"] = clock + build_time(b)
-	log_msg("Почали будувати: %s." % BUILD[b]["name"])
+	log_msg("Почали будувати: %s." % B(b)["name"])
 	changed.emit()
 
 
@@ -1160,7 +1171,7 @@ func pick_event(where: String) -> Dictionary:
 			continue
 		if ev.get("once", false) and events_seen.has(ev["id"]):
 			continue
-		if ev.has("building") and buildings[ev["building"]]["level"] <= 0:
+		if ev.has("building") and of_type(ev["building"], 1).is_empty():
 			continue
 		pool.append(ev)
 		total += float(ev.get("weight", 1))
@@ -1222,9 +1233,9 @@ func lad_explain() -> Array:
 		out.append(["голод: нема ні харчу, ні сировини (−%d/год)" % int(HUNGER_LAD_H), false])
 	elif eating_raw:
 		out.append(["харчу нема, їдять сировину сухом'ятку (−%d/год). Перевір кухню" % int(RAW_EAT_LAD_H), false])
-	if not kitchen_has_raw() and workers("kukhnia").size() > 0:
+	if not kitchen_has_raw() and workers_of_type("kukhnia").size() > 0:
 		out.append(["кухні нема з чого варити %s: бракує сировини" % RECIPES[kitchen_recipe]["name"].to_lower(), false])
-	elif workers("kukhnia").is_empty():
+	elif workers_of_type("kukhnia").is_empty():
 		out.append(["на кухні нікого: харч ніхто не варить", false])
 	if unpaid:
 		out.append(["наймитам нема чим платити (−1 за кожен талер боргу)", false])
@@ -1326,9 +1337,9 @@ func current_goal() -> Variant:
 func goal_progress(g: Dictionary) -> Array:
 	match g["type"]:
 		"build":
-			return [mini(int(buildings[g["building"]]["level"]), int(g["level"])), int(g["level"])]
+			return [mini(max_level(g["building"]), int(g["level"])), int(g["level"])]
 		"assign":
-			return [mini(workers(g["building"]).size(), int(g["count"])), int(g["count"])]
+			return [mini(workers_of_type(g["building"]).size(), int(g["count"])), int(g["count"])]
 		"collect":
 			return [mini(int(stats["collected"].get(g["res"], 0)), int(g["amount"])), int(g["amount"])]
 		"earn":
@@ -1370,8 +1381,8 @@ func claim_goal() -> void:
 func deed_progress(d: Dictionary) -> Array:
 	if d["type"] == "built_count":
 		var n := 0
-		for b in buildings:
-			if int(buildings[b]["level"]) >= int(d["level"]):
+		for t in BUILD:
+			if max_level(t) >= int(d["level"]):
 				n += 1
 		return [mini(n, int(d["count"])), int(d["count"])]
 	return goal_progress(d)
@@ -1428,7 +1439,8 @@ func yield_known() -> bool:
 
 
 func season_mult(b: String) -> float:
-	if not BUILD[b].get("seasonal", false):
+	var bd: Dictionary = B(b) if buildings.has(b) else BUILD.get(b, {})
+	if not bd.get("seasonal", false):
 		return 1.0
 	if is_winter():
 		return WINTER_MULT
@@ -1503,11 +1515,11 @@ func buy_vorozhka() -> void:
 # ================= Кухня й заготівля =================
 
 func _ready_of(r: String) -> float:
-	if r == "fish":
-		return buildings["stavok"]["ready"]
-	if r == "grain":
-		return buildings["pole"]["ready"]
-	return 0.0
+	var t := 0.0
+	for b in buildings:
+		if B(b).get("produces", "") == r and r in ["fish", "grain"]:
+			t += buildings[b]["ready"]
+	return t
 
 
 ## Взяти сировину: спершу з комори, потім просто з тоні чи поля.
@@ -1516,10 +1528,14 @@ func _take(r: String, amount: float) -> float:
 	res[r] -= a
 	var rest := amount - a
 	if rest > 0.0 and (r == "fish" or r == "grain"):
-		var b := "stavok" if r == "fish" else "pole"
-		var t := minf(buildings[b]["ready"], rest)
-		buildings[b]["ready"] -= t
-		a += t
+		for b in buildings:
+			if rest <= 0.0:
+				break
+			if B(b).get("produces", "") == r:
+				var t := minf(buildings[b]["ready"], rest)
+				buildings[b]["ready"] -= t
+				a += t
+				rest -= t
 	return a
 
 
@@ -1537,7 +1553,7 @@ func _take_raw(amount: float) -> float:
 
 func _run_kitchen(h: float) -> void:
 	_kulish_active = false
-	var units := building_rate("kukhnia") * h
+	var units := type_rate("kukhnia") * h
 	if units <= 0.0:
 		return
 	var rec: Dictionary = RECIPES[kitchen_recipe]
@@ -1556,7 +1572,7 @@ func _run_kitchen(h: float) -> void:
 func _run_zahotivlia(h: float) -> void:
 	if zahot_mode == "off":
 		return
-	var units := building_rate("zahotivlia") * h
+	var units := type_rate("zahotivlia") * h
 	if units <= 0.0:
 		return
 	units = minf(units, maxf(0.0, storage() - res["pryp"]))
@@ -1581,7 +1597,7 @@ func kitchen_has_raw() -> bool:
 
 
 func kitchen_flow() -> Array:
-	var rate := building_rate("kukhnia") if kitchen_has_raw() else 0.0
+	var rate := type_rate("kukhnia") if kitchen_has_raw() else 0.0
 	var rec: Dictionary = RECIPES[kitchen_recipe]
 	var ins := {}
 	for r in rec["in"]:
@@ -1597,3 +1613,187 @@ func set_recipe(r: String) -> void:
 func set_zahot_mode(m: String) -> void:
 	zahot_mode = m
 	changed.emit()
+
+
+# ================= Будівлі як екземпляри на сітці =================
+
+const START_LAYOUT := {"hata": [7, 8], "komora": [10, 9], "kukhnia": [4, 9], "stavok": [5, 15]}
+
+
+func T(b: String) -> String:
+	return buildings[b]["type"]
+
+
+func B(b: String) -> Dictionary:
+	return BUILD[buildings[b]["type"]]
+
+
+func _new_building(t: String, cell: Array, level: int) -> String:
+	var id := "b%d" % next_id
+	next_id += 1
+	buildings[id] = {"type": t, "cell": [int(cell[0]), int(cell[1])], "level": level, "ready": 0.0, "build_until": 0.0, "build_to": 0}
+	return id
+
+
+func of_type(t: String, min_level: int = 0) -> Array:
+	var out: Array = []
+	for b in buildings:
+		if buildings[b]["type"] == t and (int(buildings[b]["level"]) >= min_level or (min_level == 0)):
+			out.append(b)
+	return out
+
+
+func first_of(t: String) -> String:
+	var l := of_type(t)
+	return l[0] if not l.is_empty() else ""
+
+
+func max_level(t: String) -> int:
+	var m := 0
+	for b in of_type(t):
+		m = maxi(m, int(buildings[b]["level"]))
+	return m
+
+
+func workers_of_type(t: String) -> Array:
+	var out: Array = []
+	for b in of_type(t, 1):
+		out.append_array(workers(b))
+	return out
+
+
+func type_rate(t: String) -> float:
+	var r := 0.0
+	for b in of_type(t, 1):
+		r += building_rate(b)
+	return r
+
+
+## Мінімальне звання, з якого будівлю цього типу взагалі можна ставити.
+func type_rank(t: String) -> int:
+	var mx: Array = BUILD[t]["max"]
+	for i in mx.size():
+		if int(mx[i]) > 0:
+			return i
+	return mx.size() - 1
+
+
+func type_limit(t: String) -> int:
+	var mx: Array = BUILD[t]["max"]
+	return int(mx[mini(rank_index(), mx.size() - 1)])
+
+
+func type_count(t: String) -> int:
+	return of_type(t).size()
+
+
+func size_of(t: String) -> Vector2i:
+	var s: Array = BUILD[t]["size"]
+	return Vector2i(int(s[0]), int(s[1]))
+
+
+func terrain_at(c: Vector2i) -> String:
+	if c.x < 0 or c.y < 0 or c.x >= GRID.x or c.y >= GRID.y:
+		return "t"
+	return TERRAIN[c.y][c.x]
+
+
+func occupied_by(c: Vector2i, ignore: String = "") -> String:
+	for b in buildings:
+		if b == ignore:
+			continue
+		var cl: Array = buildings[b]["cell"]
+		var sz := size_of(T(b))
+		if c.x >= int(cl[0]) and c.x < int(cl[0]) + sz.x and c.y >= int(cl[1]) and c.y < int(cl[1]) + sz.y:
+			return b
+	return ""
+
+
+## Чому тут не можна поставити будівлю (порожньо — можна).
+func place_reason(t: String, cell: Vector2i) -> String:
+	var sz := size_of(t)
+	var need: String = BUILD[t].get("terrain", "")
+	var near_water := false
+	for dy in sz.y:
+		for dx in sz.x:
+			var c := cell + Vector2i(dx, dy)
+			var ter := terrain_at(c)
+			if ter == "t":
+				return "Тут ліс або край землі"
+			if ter == "w":
+				return "Не можна будувати на воді"
+			if occupied_by(c) != "":
+				return "Місце зайняте"
+			if need == "plough" and ter != "p":
+				return "Поле можна засіяти лише на ріллі"
+			if need != "plough" and ter == "p" :
+				return "Рілля лише під поле"
+	if need == "near_water":
+		for dy in range(-1, sz.y + 1):
+			for dx in range(-1, sz.x + 1):
+				if terrain_at(cell + Vector2i(dx, dy)) == "w":
+					near_water = true
+		if not near_water:
+			return "Ставок треба ставити біля води"
+	return ""
+
+
+func new_build_reason(t: String) -> String:
+	if rank_index() < type_rank(t):
+		return "Потрібне звання «%s»" % RANKS[type_rank(t)]["name"]
+	if type_count(t) >= type_limit(t):
+		var nxt := ""
+		var mx: Array = BUILD[t]["max"]
+		for i in range(rank_index() + 1, mx.size()):
+			if int(mx[i]) > type_count(t):
+				nxt = " (більше — зі званням «%s»)" % RANKS[i]["name"]
+				break
+		return "Ліміт: %d з %d%s" % [type_count(t), type_limit(t), nxt]
+	if talers < int(BUILD[t]["cost"][0]):
+		return "Бракує талерів"
+	return ""
+
+
+func place_building(t: String, cell: Vector2i) -> String:
+	if new_build_reason(t) != "" or place_reason(t, cell) != "":
+		return ""
+	talers -= int(BUILD[t]["cost"][0])
+	var id := _new_building(t, [cell.x, cell.y], 0)
+	buildings[id]["build_to"] = 1
+	buildings[id]["build_until"] = clock + float(BUILD[t]["time_min"][0]) * 60.0
+	log_msg("Почали будувати: %s." % BUILD[t]["name"])
+	changed.emit()
+	return id
+
+
+## Старий сейв (будівлі за типами) → екземпляри на сітці.
+func _migrate_buildings() -> void:
+	if buildings.is_empty():
+		return
+	var any: Dictionary = buildings.values()[0]
+	if any.has("type"):
+		return
+	var old := buildings
+	buildings = {}
+	var spots := {"hata": [7, 8], "komora": [10, 9], "kukhnia": [4, 9], "stavok": [5, 15], "pole": [11, 3],
+		"pasika": [2, 4], "koshara": [10, 13], "kuznia": [7, 12], "varta": [8, 17], "zahotivlia": [12, 16]}
+	var idmap := {}
+	for t in old:
+		if not BUILD.has(t):
+			continue
+		var o: Dictionary = old[t]
+		if int(o["level"]) <= 0 and float(o["build_until"]) <= 0.0 and t != "stavok":
+			continue
+		var id := _new_building(t, spots[t], int(o["level"]))
+		buildings[id]["ready"] = o.get("ready", 0.0)
+		buildings[id]["build_until"] = o.get("build_until", 0.0)
+		buildings[id]["build_to"] = int(o.get("build_to", 0))
+		idmap[t] = id
+	for t in ["hata", "komora", "kukhnia"]:
+		if not idmap.has(t):
+			idmap[t] = _new_building(t, spots[t], 1)
+	for p in people:
+		p["job"] = idmap.get(p.get("job", ""), "")
+		p["last_job"] = idmap.get(p.get("last_job", ""), "")
+		if p["job"] == "":
+			p["slot"] = ""

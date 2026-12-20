@@ -1,0 +1,33 @@
+{
+ "cell": 64,
+ "rows": [
+  "tttttttttttttttttt",
+  "ttt............ttt",
+  "ttt.......pppppppt",
+  "t.........pppppppt",
+  "t.........pppppppt",
+  "t.........pppppppt",
+  "t.........pppppppt",
+  "t.........pppppppt",
+  "t................t",
+  "t.............pppt",
+  "t.............pppt",
+  "t.............pppt",
+  "t.............pppt",
+  "t.w..............t",
+  "wwwww............t",
+  "wwwww............t",
+  "wwwww............t",
+  "wwwww............t",
+  "wwwww............t",
+  "t.w...........tttt",
+  "tttt..........tttt",
+  "tttttttttttttttttt"
+ ],
+ "legend": {
+  ".": "трава",
+  "w": "вода",
+  "p": "рілля",
+  "t": "ліс"
+ }
+}

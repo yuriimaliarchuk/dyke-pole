@@ -26,10 +26,11 @@ var serif: Font
 var serif_bold: Font
 var top_bar: RichTextLabel
 var speed_btn: Button
-var view: Control
+var view: KhutirView
 var view_clip: Control
 var panel: PanelContainer
 var panel_box: VBoxContainer
+var build_fab: Button
 var _pan_tween: Tween
 var sheet: PanelContainer
 var sheet_box: VBoxContainer
@@ -63,6 +64,7 @@ func _ready() -> void:
 	G.popup_ready.connect(_next_popup)
 	G.log_added.connect(_show_toast)
 	_refresh()
+	_start_camera()
 	_next_popup()
 
 
@@ -170,9 +172,9 @@ func _build() -> void:
 	view = KhutirView.new()
 	view.font = serif_bold
 	view.position = Vector2.ZERO
-	view.size = Vector2(W, VIEW_H)
 	view_clip.add_child(view)
 	view.building_tapped.connect(func(_id): _queue_refresh())
+	view.cell_tapped.connect(func(_c): _queue_refresh())
 
 	# Нижня контекстна панель
 	var pnl := PanelContainer.new()
@@ -191,6 +193,17 @@ func _build() -> void:
 	panel_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel_box.add_theme_constant_override("separation", 10)
 	pscroll.add_child(panel_box)
+
+	# Плаваюча кнопка «Будувати» над хутором
+	build_fab = _button("+ Будувати", _open_build_menu)
+	build_fab.custom_minimum_size = Vector2(200, 64)
+	build_fab.size = Vector2(200, 64)
+	build_fab.add_theme_font_override("font", serif_bold)
+	build_fab.add_theme_font_size_override("font_size", 24)
+	build_fab.add_theme_stylebox_override("normal", _style(Color("#6e4a22"), C_GOLD, 32, 18, 10, 3))
+	build_fab.add_theme_stylebox_override("hover", _style(Color("#80582a"), C_GOLD, 32, 18, 10, 3))
+	build_fab.add_theme_stylebox_override("pressed", _style(Color("#5a3c1a"), C_GOLD, 32, 18, 10, 3))
+	add_child(build_fab)
 
 	# Аркуш вкладок (поверх хутора і панелі)
 	sheet = PanelContainer.new()
@@ -402,7 +415,9 @@ func _refresh() -> void:
 	for t in nav_buttons:
 		nav_buttons[t].add_theme_color_override("font_color", C_GOLD if t == tab else C_MUTED)
 	_clear(panel_box)
-	if view.selected != "":
+	if view.placing != "":
+		_placement_panel()
+	elif view.selected != "":
 		_building_panel(view.selected)
 	else:
 		_goal_card(panel_box, true)
@@ -416,20 +431,34 @@ func _refresh() -> void:
 			"goals": _goals_sheet()
 
 
-## Нижній аркуш: вищий, коли вибрано будівлю; хутір прокручується, щоб будівлю було видно.
+## Нижній аркуш: вищий, коли вибрано будівлю чи розміщуємо нову; камера показує вибране над аркушем.
+var _last_focus := ""
+
+
 func _layout_panel() -> void:
-	var ph := 470.0 if view.selected != "" else 250.0
+	var ph := 250.0
+	if view.selected != "" or view.placing != "":
+		ph = 470.0 if view.selected != "" else 330.0
 	panel.position = Vector2(0, H - NAV_H - ph)
 	panel.size = Vector2(W, ph)
+	build_fab.position = Vector2(W - 220, panel.position.y - 84)
+	build_fab.visible = view.placing == "" and view.selected == "" and tab == "khutir"
+	view.clip_size = Vector2(W, H - TOP_H - NAV_H)
 	var visible_h := H - NAV_H - ph - TOP_H
-	var off := 0.0
-	if view.selected != "":
-		var py: float = KhutirView.PLOTS[view.selected].y
-		off = clampf(py - visible_h / 2.0 + 20.0, 0.0, maxf(0.0, VIEW_H - visible_h))
-	if _pan_tween:
-		_pan_tween.kill()
-	_pan_tween = create_tween()
-	_pan_tween.tween_property(view, "position:y", -off, 0.25).set_trans(Tween.TRANS_SINE)
+	var focus := view.selected if view.selected != "" else ("ghost:%s" % str(view.ghost) if view.placing != "" else "")
+	if focus != _last_focus:
+		_last_focus = focus
+		if view.selected != "":
+			view.center_on(view.rect_of(view.selected).get_center(), visible_h)
+		elif view.placing != "" and view.ghost.x >= 0:
+			view.center_on((Vector2(view.ghost) + Vector2(G.size_of(view.placing)) / 2.0) * G.CELL, visible_h)
+
+
+func _start_camera() -> void:
+	view.clip_size = Vector2(W, H - TOP_H - NAV_H)
+	var hata := G.first_of("hata")
+	var pt: Vector2 = view.rect_of(hata).get_center() if hata != "" else view.land_size() / 2.0
+	view.center_on(pt, H - NAV_H - 250.0 - TOP_H, false)
 
 
 func _clear(box: Control) -> void:
@@ -473,8 +502,9 @@ func _cycle_speed() -> void:
 # ================= Панель будівлі =================
 
 func _building_panel(id: String) -> void:
-	var b: Dictionary = G.BUILD[id]
+	var b: Dictionary = G.B(id)
 	var bd: Dictionary = G.buildings[id]
+	var ty := G.T(id)
 	var head := _title(b["name"] + ("" if bd["level"] == 0 else "  · рівень %d" % bd["level"]), 30)
 	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.custom_minimum_size = Vector2(0, 0)
@@ -493,7 +523,7 @@ func _building_panel(id: String) -> void:
 		return
 
 	if bd["level"] == 0:
-		_build_button(id, "Відбудувати" if id == "stavok" else "Збудувати")
+		_build_button(id, "Відбудувати" if ty == "stavok" else "Збудувати")
 		return
 
 	if b.has("produces"):
@@ -502,14 +532,14 @@ func _building_panel(id: String) -> void:
 			return "Виробляє [b]%.1f %s/год[/b]   ·   готово %d з %d" % [G.building_rate(id), rname, int(G.buildings[id]["ready"]), int(G.ready_cap(id))]))
 		panel_box.add_child(_live(_button("Зібрати", func(): view.collect_fx(id, G.collect(id))),
 			func(): return "Зібрати", func(): return G.buildings[id]["ready"] < 1.0))
-	if id == "hata":
-		panel_box.add_child(_label("Живе людей: %d з %d" % [G.people.size(), G.housing()], 22))
-	if id == "komora":
-		panel_box.add_child(_label("Місця для кожного добра: %d" % G.storage(), 22))
-	if id == "varta":
+	if ty == "hata":
+		panel_box.add_child(_label("Ця хата: %d місць. Усього на хуторі: %d людей з %d" % [int(b["housing"][bd["level"] - 1]), G.people.size(), G.housing()], 22))
+	if ty == "komora":
+		panel_box.add_child(_label("Ця комора: +%d місця для кожного добра. Усього: %d" % [int(b["storage"][bd["level"] - 1]), G.storage()], 22))
+	if ty == "varta":
 		panel_box.add_child(_live(_label("", 22), func(): return "Оборона хутора: %d (варта + порох до 10)" % int(G.defense())))
 
-	if id == "kukhnia":
+	if ty == "kukhnia":
 		panel_box.add_child(_live(_rich("", 20), func():
 			var f := G.kitchen_flow()
 			var parts: Array[String] = []
@@ -532,9 +562,9 @@ func _building_panel(id: String) -> void:
 			rh.add_child(rb)
 		panel_box.add_child(rh)
 		panel_box.add_child(_label(G.RECIPES[G.kitchen_recipe]["desc"], 19, C_MUTED))
-	if id == "zahotivlia" and bd["level"] > 0:
+	if ty == "zahotivlia" and bd["level"] > 0:
 		panel_box.add_child(_live(_rich("", 20), func():
-			var r := G.building_rate("zahotivlia")
+			var r := G.type_rate("zahotivlia")
 			var st := "не сушить" if G.zahot_mode == "off" else "сушить [b]%.1f/год[/b]" % r
 			return "Припасів: [b]%d[/b] · %s. Бере лише з комори." % [int(G.res["pryp"]), st]))
 		var zh := HFlowContainer.new()
@@ -548,7 +578,7 @@ func _building_panel(id: String) -> void:
 			zb.add_theme_font_size_override("font_size", 19)
 			zh.add_child(zb)
 		panel_box.add_child(zh)
-	if G.BUILD[id].get("seasonal", false):
+	if b.get("seasonal", false):
 		var sm := G.season_mult(id)
 		var stxt := "Сезон: ×%.1f" % sm if G.yield_known() else "Сезон: врожай ще невідомий"
 		panel_box.add_child(_label(stxt, 20, C_GOOD if sm > 1.0 and G.yield_known() else (C_BAD if sm < 1.0 and G.yield_known() else C_MUTED)))
@@ -615,7 +645,7 @@ func _pick_worker(id: String) -> void:
 			continue
 		var pid: int = int(p["id"])
 		var m := G.work_mult(p, id)
-		var where: String = "без роботи" if p["job"] == "" else "зараз: " + G.BUILD[p["job"]]["name"].to_lower()
+		var where: String = "без роботи" if p["job"] == "" else "зараз: " + G.B(p["job"])["name"].to_lower()
 		var parts: Array[String] = []
 		var to_base := G.slot_for(p, id) == "base"
 		parts.append("на основне" if to_base else "на додаткове")
@@ -627,7 +657,7 @@ func _pick_worker(id: String) -> void:
 				parts.append("утома ×%.1f" % G.fatigue_mult(p, id))
 		choices.append({"text": "%s · разом ×%.1f\n%s · %s" % [p["name"], m, ", ".join(parts), where], "cb": func(): G.assign(pid, id)})
 	choices.append({"text": "Скасувати", "cb": func(): pass})
-	show_dialog("Хто піде: %s" % G.BUILD[id]["name"].to_lower(),
+	show_dialog("Хто піде: %s" % G.B(id)["name"].to_lower(),
 		"На основному місці важать лише риси. На додатковому ще й настрій зміни та утома: хто кілька змін поспіль на одній роботі, той утомлюється.", choices)
 
 
@@ -709,6 +739,7 @@ func _goals_sheet() -> void:
 			{"text": "Так, спочатку", "cb": func():
 				G.reset_save()
 				view.selected = ""
+				view.placing = ""
 				tab = "khutir"
 				_refresh()},
 			{"text": "Ні", "cb": func(): pass}])))
@@ -746,7 +777,7 @@ func _people_sheet() -> void:
 		card.add_child(v)
 		var name_l := _title(p["name"], 26, C_TEXT)
 		v.add_child(name_l)
-		var status: String = "у поході" if p["away"] else ("робота: " + G.BUILD[p["job"]]["name"].to_lower() if p["job"] != "" else "без роботи")
+		var status: String = "у поході" if p["away"] else ("робота: " + G.B(p["job"])["name"].to_lower() if p["job"] != "" else "без роботи")
 		if p["kind"] == "vorozhka":
 			v.add_child(_label("ворожка · не працює", 20, C_MUTED))
 			var vd := _label(G.PLACES["vorozhka"]["desc"], 20, Color("#d9c189"))
@@ -1004,3 +1035,67 @@ func _show_event(event_id: String, exp_id: int) -> void:
 	if exp_id >= 0:
 		prefix = "[color=#6b4a2a]Гонець від загону:[/color]\n\n"
 	show_dialog(ev["title"], prefix + ev["text"], choices)
+
+
+# ================= Будівництво нових будівель =================
+
+func _open_build_menu() -> void:
+	var choices: Array = []
+	for t in G.BUILD:
+		var tt: String = t
+		var reason := G.new_build_reason(t)
+		var bd: Dictionary = G.BUILD[t]
+		var where := ""
+		match bd.get("terrain", ""):
+			"near_water": where = " · біля води"
+			"plough": where = " · на ріллі"
+		var txt := "%s · %d тал. · %d з %d%s" % [bd["name"], int(bd["cost"][0]), G.type_count(t), G.type_limit(t), where]
+		if reason != "":
+			txt += "\n" + reason
+		choices.append({"text": txt, "disabled": reason != "", "cb": func(): _start_placing(tt)})
+	choices.append({"text": "Скасувати", "cb": func(): pass})
+	show_dialog("Що будуємо?", "Обери будівлю, а тоді місце на землі. Ставок ставлять біля води, поле — на ріллі.", choices)
+
+
+func _start_placing(t: String) -> void:
+	view.selected = ""
+	view.placing = t
+	view.ghost = _suggest_cell(t)
+	_refresh()
+
+
+## Перша вільна клітинка, найближча до центру видимої частини.
+func _suggest_cell(t: String) -> Vector2i:
+	var center := (Vector2(view.clip_size.x, (H - NAV_H - 330.0 - TOP_H)) / 2.0 - view.position) / view.zoom
+	var cc := view.cell_at(center)
+	var best := Vector2i(-1, -1)
+	var best_d := 1e9
+	for y in G.GRID.y:
+		for x in G.GRID.x:
+			var c := Vector2i(x, y)
+			if G.place_reason(t, c) == "":
+				var d := Vector2(c - cc).length()
+				if d < best_d:
+					best_d = d
+					best = c
+	return best if best.x >= 0 else cc
+
+
+func _placement_panel() -> void:
+	var t := view.placing
+	var bd: Dictionary = G.BUILD[t]
+	panel_box.add_child(_title("Де поставити: %s" % bd["name"], 28))
+	panel_box.add_child(_label("Тягни землю, щоб роздивитися, і тапни, куди поставити. Зелене — можна, червоне — ні.", 20, C_MUTED))
+	panel_box.add_child(_live(_label("", 21, C_BAD), func(): return G.place_reason(t, view.ghost) if view.ghost.x >= 0 else "Обери місце"))
+	var ok_btn := _live(_button("", func():
+		var id := G.place_building(t, view.ghost)
+		if id != "":
+			view.placing = ""
+			view.selected = id
+			_refresh()),
+		func(): return "Поставити тут · %d тал. · %s" % [int(bd["cost"][0]), G.fmt_time(float(bd["time_min"][0]) * 60.0)],
+		func(): return view.ghost.x < 0 or G.place_reason(t, view.ghost) != "" or G.new_build_reason(t) != "")
+	panel_box.add_child(ok_btn)
+	panel_box.add_child(_button("Скасувати", func():
+		view.placing = ""
+		_refresh()))

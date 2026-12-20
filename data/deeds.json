@@ -1,14 +1,71 @@
 [
-  {"id": "d_all_built", "title": "Відродити хутір", "desc": "Збудуй усі вісім будівель.", "type": "built_count", "level": 1, "count": 8,
-   "reward": {"chervintsi": 30, "vplyv": 10}},
-  {"id": "d_strong", "title": "Міцне господарство", "desc": "Розбудуй п'ять будівель до другого рівня.", "type": "built_count", "level": 2, "count": 5,
-   "reward": {"chervintsi": 40, "talers": 300}},
-  {"id": "d_trade", "title": "Чумацька слава", "desc": "Відправ п'ять валків до Криму.", "type": "expedition", "kind": "trade", "count": 5,
-   "reward": {"talers": 400, "vplyv": 15}},
-  {"id": "d_war", "title": "Товариш у походах", "desc": "Повернися з трьох походів.", "type": "expedition", "kind": "war", "count": 3,
-   "reward": {"chervintsi": 30, "vplyv": 25}},
-  {"id": "d_people", "title": "Людний хутір", "desc": "Збери на хуторі 10 людей.", "type": "people", "count": 10,
-   "reward": {"talers": 300, "chervintsi": 20}},
-  {"id": "d_polkovnyk", "title": "Паланковий полковник", "desc": "Набери 250 впливу. Полковник зможе заснувати другий хутір у плавнях.", "type": "vplyv", "amount": 250,
-   "reward": {"chervintsi": 100}}
+  {
+    "id": "d_all_built",
+    "title": "Відродити хутір",
+    "desc": "Збудуй по одній будівлі кожного виду (усіх десять).",
+    "type": "built_count",
+    "level": 1,
+    "count": 10,
+    "reward": {
+      "chervintsi": 30,
+      "vplyv": 10
+    }
+  },
+  {
+    "id": "d_strong",
+    "title": "Міцне господарство",
+    "desc": "Розбудуй будівлі п'яти різних видів до другого рівня.",
+    "type": "built_count",
+    "level": 2,
+    "count": 5,
+    "reward": {
+      "chervintsi": 40,
+      "talers": 300
+    }
+  },
+  {
+    "id": "d_trade",
+    "title": "Чумацька слава",
+    "desc": "Відправ п'ять валків до Криму.",
+    "type": "expedition",
+    "kind": "trade",
+    "count": 5,
+    "reward": {
+      "talers": 400,
+      "vplyv": 15
+    }
+  },
+  {
+    "id": "d_war",
+    "title": "Товариш у походах",
+    "desc": "Повернися з трьох походів.",
+    "type": "expedition",
+    "kind": "war",
+    "count": 3,
+    "reward": {
+      "chervintsi": 30,
+      "vplyv": 25
+    }
+  },
+  {
+    "id": "d_people",
+    "title": "Людний хутір",
+    "desc": "Збери на хуторі 10 людей.",
+    "type": "people",
+    "count": 10,
+    "reward": {
+      "talers": 300,
+      "chervintsi": 20
+    }
+  },
+  {
+    "id": "d_polkovnyk",
+    "title": "Паланковий полковник",
+    "desc": "Набери 250 впливу. Полковник зможе заснувати другий хутір у плавнях.",
+    "type": "vplyv",
+    "amount": 250,
+    "reward": {
+      "chervintsi": 100
+    }
+  }
 ]

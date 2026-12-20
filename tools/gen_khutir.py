@@ -14,13 +14,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets", "khutir")
 os.makedirs(OUT, exist_ok=True)
 
-W, H, S = 720, 800, 2
-PW, PH = W * S, H * S
 INK = (0.24, 0.17, 0.10)
 INK_BLUE = (0.22, 0.32, 0.38)
-PLOTS = {"hata": (360, 260), "komora": (550, 330), "stavok": (165, 590), "pole": (545, 120),
-         "pasika": (160, 140), "koshara": (565, 665), "kuznia": (360, 470), "varta": (360, 700),
-         "kukhnia": (175, 355), "zahotivlia": (550, 490)}
 
 
 def fbm(h, w, octaves, base, seed):
@@ -53,87 +48,102 @@ def to_rgba(s):
     return np.stack([b[..., 2], b[..., 1], b[..., 0]], -1).astype(np.float32) / 255, b[..., 3].astype(np.float32) / 255
 
 
-# ---------------- земля ----------------
+# ---------------- земля (за сіткою data/terrain.json) ----------------
+import json
+T = json.load(open(os.path.join(ROOT, "data", "terrain.json")))
+ROWS = T["rows"]
+CELL = T["cell"]
+GW, GH = len(ROWS[0]), len(ROWS)
+LW, LH = GW * CELL, GH * CELL          # логічний розмір землі
+S = 1.5
+PW, PH = int(LW * S), int(LH * S)
 rng = np.random.default_rng(7)
+
+
+def cell_mask(ch, blur):
+    m = np.zeros((GH, GW), np.uint8)
+    for r in range(GH):
+        for c in range(GW):
+            if ROWS[r][c] == ch:
+                m[r, c] = 255
+    img = Image.fromarray(m).resize((PW, PH), Image.NEAREST).filter(ImageFilter.GaussianBlur(blur))
+    a = np.asarray(img, np.float32) / 255.0
+    return a
+
+
 n1, n2 = fbm(PH, PW, 6, 4, 1), fbm(PH, PW, 3, 30, 2)
 grain = rng.normal(0, 1, (PH, PW)).astype(np.float32)
 img = np.empty((PH, PW, 3), np.float32)
-base = np.array([206, 196, 146]) / 255  # трохи зеленіший пергамент: трава
+base = np.array([206, 196, 146]) / 255
 for i in range(3):
     img[..., i] = base[i] + n1 * 0.09 + n2 * 0.03 + grain * 0.01
 
-s, c = surface(PW, PH, S)
-# стежка від воріт
-c.set_source_rgba(0.62, 0.50, 0.33, 0.45)
-c.set_line_width(26)
-c.move_to(360, 820); c.curve_to(350, 700, 380, 620, 360, 380); c.stroke()
-c.move_to(360, 430); c.curve_to(300, 470, 220, 520, 175, 560); c.stroke()
-c.move_to(365, 420); c.curve_to(430, 460, 500, 520, 550, 560); c.stroke()
-# ставок
-c.save(); c.translate(150, 590); c.scale(1.35, 0.8)
-c.arc(0, 0, 95, 0, 2 * math.pi); c.restore()
-c.set_source_rgba(0.45, 0.58, 0.58, 0.9); c.fill_preserve()
-c.set_source_rgba(*INK_BLUE, 0.8); c.set_line_width(2); c.stroke()
-for k in range(3):
-    c.save(); c.translate(150, 590); c.scale(1.35, 0.8)
-    c.arc(0, 0, 80 - k * 18, 3.6, 5.6); c.restore()
-    c.set_source_rgba(*INK_BLUE, 0.35); c.set_line_width(1); c.stroke()
-# очерет
-for x in range(40, 270, 9):
-    y = 540 + 30 * math.sin(x / 30)
-    if 70 < x < 230 and y > 520:
+# рілля
+plough = np.clip((cell_mask("p", CELL * S * 0.35) - 0.4) * 3.0, 0, 1)[..., None]
+furrow = (np.sin(np.arange(PH)[:, None] / (9 * S) * 2 * np.pi) * 0.5 + 0.5).astype(np.float32)
+pl_col = np.array([0.70, 0.58, 0.36]) - furrow[..., None] * 0.06
+img = img * (1 - plough * 0.85) + pl_col * plough * 0.85
+
+# вода: м'які береги
+water = np.clip((cell_mask("w", CELL * S * 0.7) - 0.42) * 3.5, 0, 1)
+wcol = np.array([0.42, 0.56, 0.57])
+img = img * (1 - water[..., None]) + (wcol + n2[..., None] * 0.05) * water[..., None]
+
+s_, c = surface(PW, PH, S)
+# берегова лінія і брижі
+edge = (water > 0.05) & (water < 0.6)
+# малюємо брижі хвилястими штрихами у воді
+for _ in range(60):
+    r, cc = rng.integers(0, GH), rng.integers(0, GW)
+    if ROWS[r][cc] != "w":
         continue
-    c.set_source_rgba(*INK, 0.5); c.set_line_width(1)
-    c.move_to(x, 655 - (x % 5)); c.line_to(x + 3, 630 - (x % 7)); c.stroke()
-# поле (борозни)
-c.set_source_rgba(0.72, 0.60, 0.36, 0.55)
-c.rectangle(440, 40, 250, 170); c.fill()
-c.set_source_rgba(*INK, 0.30); c.set_line_width(1.2)
-for y in range(50, 205, 9):
-    c.move_to(448, y); c.line_to(682, y + 4); c.stroke()
-# тин навколо садиби
-c.set_source_rgba(*INK, 0.55); c.set_line_width(2.2)
-c.save(); c.translate(360, 420); c.scale(1.0, 0.92)
-c.arc(0, 0, 330, math.radians(-80), math.radians(255)); c.restore(); c.stroke()
-c.set_line_width(1.2)
-for a in range(-80, 255, 6):
-    x = 360 + 330 * math.cos(math.radians(a)); y = 420 + 330 * 0.92 * math.sin(math.radians(a))
-    c.move_to(x, y - 6); c.line_to(x, y + 6); c.stroke()
-# дерева по краях
-rr = np.random.default_rng(3)
-for _ in range(80):
-    x, y = rr.uniform(10, 710), rr.uniform(10, 790)
-    if 40 < x < 680 and 60 < y < 780 and math.hypot((x - 360) / 1.0, (y - 420) / 0.92) < 345:
-        continue
-    if 430 < x < 700 and 30 < y < 220:
-        continue
-    r0 = rr.uniform(9, 15)
-    c.set_source_rgba(0.38, 0.42, 0.24, 0.6); c.arc(x, y, r0, 0, 2 * math.pi); c.fill()
-    c.set_source_rgba(*INK, 0.6); c.set_line_width(1); c.arc(x, y, r0, 3.0, 6.4); c.stroke()
+    x, y = cc * CELL + rng.uniform(8, 50), r * CELL + rng.uniform(8, 56)
+    c.set_source_rgba(*INK_BLUE, 0.35); c.set_line_width(1.1)
+    c.move_to(x, y); c.curve_to(x + 4, y - 3, x + 7, y - 3, x + 11, y); c.curve_to(x + 15, y + 3, x + 18, y + 3, x + 22, y); c.stroke()
+# очерет по краю води
+for r in range(GH):
+    for cc in range(GW):
+        if ROWS[r][cc] != "w":
+            continue
+        for dr, dc in ((0, 1), (-1, 0), (1, 0)):
+            rr, c2 = r + dr, cc + dc
+            if 0 <= rr < GH and 0 <= c2 < GW and ROWS[rr][c2] == ".":
+                for k in range(4):
+                    x = c2 * CELL + rng.uniform(2, 20) if dc == 1 else cc * CELL + rng.uniform(4, 60)
+                    y = rr * CELL + rng.uniform(4, 60) if dc == 1 else (rr * CELL + (4 if dr == 1 else 60))
+                    c.set_source_rgba(*INK, 0.5); c.set_line_width(1.2)
+                    c.move_to(x, y + 8); c.line_to(x + 2, y - 10); c.stroke()
+# дерева на клітинках лісу (густо), трохи й поза ними
+for r in range(GH):
+    for cc in range(GW):
+        if ROWS[r][cc] != "t":
+            continue
+        for k in range(3):
+            x, y = cc * CELL + rng.uniform(8, 56), r * CELL + rng.uniform(14, 60)
+            r0 = rng.uniform(12, 20)
+            c.set_source_rgba(0.36, 0.40, 0.23, 0.85); c.arc(x, y - r0, r0, 0, 2 * math.pi); c.fill()
+            c.set_source_rgba(*INK, 0.7); c.set_line_width(1.2); c.arc(x, y - r0, r0, 3.0, 6.4); c.stroke()
+            c.move_to(x, y - 4); c.line_to(x, y + 4); c.stroke()
 # трава
-for _ in range(500):
-    x, y = rr.uniform(10, 710), rr.uniform(10, 790)
-    if math.hypot(x - 150, (y - 590) / 0.6) < 135:
+for _ in range(1400):
+    x, y = rng.uniform(0, LW), rng.uniform(0, LH)
+    if ROWS[int(y // CELL)][int(x // CELL)] != ".":
         continue
-    if 440 < x < 690 and 40 < y < 210:
-        continue
-    c.set_source_rgba(*INK, 0.22); c.set_line_width(0.7)
+    c.set_source_rgba(*INK, 0.22); c.set_line_width(0.8)
     for dx, hh in ((-1.5, 3), (0, 5), (1.5, 3)):
         c.move_to(x, y); c.line_to(x + dx, y - hh)
     c.stroke()
-# місця під будівлі: світлі витоптані плями
-for k, (x, y) in PLOTS.items():
-    c.save(); c.translate(x, y + 30); c.scale(1.0, 0.45)
-    c.arc(0, 0, 78, 0, 2 * math.pi); c.restore()
-    c.set_source_rgba(0.80, 0.72, 0.52, 0.55); c.fill()
+# стежка від воріт (низ) до хати
+c.set_source_rgba(0.62, 0.50, 0.33, 0.35); c.set_line_width(28)
+c.move_to(LW / 2, LH); c.curve_to(LW / 2 - 20, LH - 300, LW / 2 + 30, LH - 600, LW / 2 - 40, LH / 2 - 120); c.stroke()
 
-ov, a = to_rgba(s)
+ov, a = to_rgba(s_)
 img = img * (1 - a[..., None]) + ov
 xx = np.linspace(-1, 1, PW)[None, :]; yy = np.linspace(-1, 1, PH)[:, None]
-vig = np.clip(xx ** 2 * 0.6 + yy ** 2 * 0.6 - 0.3, 0, 1) ** 1.4
+vig = np.clip(xx ** 2 * 0.5 + yy ** 2 * 0.5 - 0.45, 0, 1) ** 1.4
 img = img * (1 - 0.5 * vig[..., None]) + np.array([0.3, 0.22, 0.1]) * 0.5 * vig[..., None]
 Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8)).save(os.path.join(OUT, "ground.png"))
-print("ground.png")
+print("ground.png", PW, PH)
 
 # ---------------- іконки ----------------
 WALL = (0.95, 0.92, 0.84)
