@@ -148,17 +148,68 @@ func _home_spot() -> Vector2:
 	if h == "":
 		return land_size() / 2.0
 	var r := rect_of(h)
-	return Vector2(randf_range(r.position.x + 12, r.end.x - 12), r.end.y + randf_range(4, 16))
+	return Vector2(randf_range(r.position.x + 12, r.end.x - 12), r.end.y + randf_range(8, 18))
 
 
 func _work_spot(b: String) -> Vector2:
 	var r := rect_of(b)
-	return Vector2(randf_range(r.position.x + 12, r.end.x - 12), r.end.y + randf_range(-4, 14))
+	return Vector2(randf_range(r.position.x + 12, r.end.x - 12), r.end.y + randf_range(8, 18))
 
 
 func _wander_spot() -> Vector2:
 	var c := _home_spot()
-	return (c + Vector2(randf_range(-170, 170), randf_range(-60, 120))).clamp(Vector2(20, 20), land_size() - Vector2(20, 20))
+	for i in 12:
+		var p := (c + Vector2(randf_range(-170, 170), randf_range(-60, 120))).clamp(Vector2(20, 20), land_size() - Vector2(20, 20))
+		if _blocker_at(p) == "" and G.terrain_at(cell_at(p)) != "w":
+			return p
+	return c
+
+
+## Будівля разом з іконкою (дахом) — перешкода для ходи.
+func _obstacle(b: String) -> Rect2:
+	return rect_of(b).merge(icon_rect(b)).grow(4)
+
+
+func _blocker_at(p: Vector2) -> String:
+	for b in G.buildings:
+		if _obstacle(b).has_point(p):
+			return b
+	return ""
+
+
+## Маршрут з обходом будівель: якщо пряма лінія перетинає будівлю, йдемо через її нижній кут.
+func _plan(from: Vector2, to: Vector2) -> Array:
+	var path: Array = [to]
+	var skip := {}
+	var a := _blocker_at(from)
+	var z := _blocker_at(to)
+	if a != "": skip[a] = true
+	if z != "": skip[z] = true
+	var cur := from
+	for it in 5:
+		var nxt: Vector2 = path[0]
+		var hit := ""
+		var steps := int(cur.distance_to(nxt) / 6.0)
+		for k in range(1, steps):
+			var q := cur.lerp(nxt, float(k) / steps)
+			var b := _blocker_at(q)
+			if b != "" and not skip.has(b):
+				hit = b
+				break
+		if hit == "":
+			break
+		skip[hit] = true
+		var r := _obstacle(hit)
+		var c1 := Vector2(r.position.x - 10, r.end.y + 10)
+		var c2 := Vector2(r.end.x + 10, r.end.y + 10)
+		var c := c1 if cur.distance_to(c1) + c1.distance_to(nxt) < cur.distance_to(c2) + c2.distance_to(nxt) else c2
+		path.push_front(c)
+	return path
+
+
+func _go(w: Dictionary, to: Vector2) -> void:
+	w["path"] = _plan(w["pos"], to)
+	w["target"] = w["path"][0]
 
 
 func _update_walkers(delta: float) -> void:
@@ -176,7 +227,7 @@ func _update_walkers(delta: float) -> void:
 		var w: Dictionary = _walkers[id]
 		if w["anchor"] != anchor:
 			w["anchor"] = anchor
-			w["target"] = _work_spot(anchor) if anchor != "" else _wander_spot()
+			_go(w, _work_spot(anchor) if anchor != "" else _wander_spot())
 			w["mode"] = "work" if anchor != "" else "wander"
 			w["wait"] = 0.0
 		var pos: Vector2 = w["pos"]
@@ -185,21 +236,26 @@ func _update_walkers(delta: float) -> void:
 			w["pos"] = pos.move_toward(tgt, WALK_SPEED * delta)
 			w["phase"] = float(w["phase"]) + delta * 11.0
 			continue
+		var path: Array = w.get("path", [])
+		if path.size() > 1:
+			path.pop_front()
+			w["target"] = path[0]
+			continue
 		w["wait"] = float(w["wait"]) - delta
 		if float(w["wait"]) > 0.0:
 			continue
 		if anchor != "":
 			if w["mode"] == "home" or randf() < 0.85:
 				w["mode"] = "work"
-				w["target"] = _work_spot(anchor)
+				_go(w, _work_spot(anchor))
 				w["wait"] = randf_range(3.0, 9.0)
 			else:
 				w["mode"] = "home"
-				w["target"] = _home_spot()
+				_go(w, _home_spot())
 				w["wait"] = randf_range(2.0, 4.0)
 		else:
 			w["mode"] = "wander"
-			w["target"] = _wander_spot()
+			_go(w, _wander_spot())
 			w["wait"] = randf_range(2.0, 6.0)
 	for id in _walkers.keys():
 		if not seen.has(id):
@@ -346,11 +402,22 @@ func _draw() -> void:
 		draw_rect(sr, Color("#b8862a"), false, 4.0)
 	var order: Array = G.buildings.keys()
 	order.sort_custom(func(a, c): return rect_of(a).end.y < rect_of(c).end.y)
+	# будівлі й люди разом, за глибиною: хто вище на екрані, той позаду
+	var items: Array = []
 	for b in order:
-		_draw_building(b)
-	_draw_smoke()
+		items.append([rect_of(b).end.y, b])
 	if placing == "":
-		_draw_people()
+		for id in _walkers:
+			items.append([float(_walkers[id]["pos"].y), id])
+	items.sort_custom(func(x, y): return x[0] < y[0])
+	for it in items:
+		if it[1] is String:
+			_draw_building(it[1])
+		else:
+			var p = G.person_by_id(int(it[1]))
+			if p != null:
+				_draw_person(p, _walkers[it[1]])
+	_draw_smoke()
 	if placing != "" and ghost.x >= 0:
 		_draw_ghost()
 	for pt in _particles:
