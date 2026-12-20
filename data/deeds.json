@@ -50,9 +50,9 @@
   {
     "id": "d_people",
     "title": "Людний хутір",
-    "desc": "Збери на хуторі 10 людей.",
+    "desc": "Збери на хуторі 14 людей.",
     "type": "people",
-    "count": 10,
+    "count": 14,
     "reward": {
       "talers": 300,
       "chervintsi": 20

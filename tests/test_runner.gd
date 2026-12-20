@@ -26,7 +26,7 @@ func _ready() -> void:
 	G.reset_save()
 	G.popups.clear()
 	G.speed = 0.0  # вимикаємо _process
-	_check(G.people.size() == 3, "старт: 3 людини")
+	_check(G.people.size() == 4 and G.spouse_of(G.people[1]) == G.people[3], "старт: 4 людини, Остап з Одаркою")
 	_build("stavok")
 	_check(G.buildings[S("stavok")]["build_until"] > 0.0, "ставок будується")
 	G.advance(3 * 60)
@@ -53,8 +53,8 @@ func _ready() -> void:
 	G.res["honey"] = 30; G.sell("honey", 10)
 	_check(G.goal_done(), "вторговано 50: %s" % str(G.goal_progress(G.current_goal())))
 	G.claim_goal()
-	G.hire(0)
-	_check(G.people.size() == 4, "найняли наймита")
+	G.hire(0); G.hire(0)
+	_check(G.people.size() == 6, "найняли двох")
 	G.claim_goal()
 	G.talers += 500
 	for i in 6: G.donate("talers")
@@ -171,7 +171,7 @@ func _ready() -> void:
 	G.advance(3600)
 	_check(G.res["grain"] < g0 and G.diet == "kulish" and G.lad_target() > G.LAD_BASE, "куліш бере і рибу, і зерно, лад-ціль %.0f" % G.lad_target())
 	var r_k: float = G.diet_mult()
-	_check(absf(r_k - 1.10) < 0.001, "куліш: робота ×%.2f" % r_k)
+	_check(absf(r_k - 1.15) < 0.001, "куліш у господині: робота ×%.2f" % r_k)
 	G.set_recipe("korzhi")
 	_check(G.kitchen_recipe == "kulish", "медові коржі закриті на 1 рівні кухні")
 	# одна кухня годує десятьох
@@ -259,7 +259,7 @@ func _ready() -> void:
 	h2 = G.place_building("hata", Vector2i(3, 3))
 	_check(h2 != "", "господар ставить другу хату")
 	G.advance(25 * 60)
-	_check(G.housing() == 8, "дві хати: %d місць" % G.housing())
+	_check(G.housing() == 12, "дві хати: %d місць" % G.housing())
 	var p2 := G.place_building("pole", Vector2i(11, 3))
 	G.advance(15 * 60)
 	G.assign(int(G.people[0]["id"]), p2)
@@ -331,10 +331,44 @@ func _ready() -> void:
 	_build("zahotivlia"); G.advance(31 * 60)
 	G.assign(int(G.people[0]["id"]), S("zahotivlia"))
 	G.set_zahot_mode("taranya")
+	G.set_recipe("khlib"); G.res["grain"] = 100
 	G.res["fish"] = 40; G.res["salt"] = 10; G.res["pryp"] = 0
 	var f0: float = G.res["fish"]
 	G.advance(3600)
 	var used: float = f0 - G.res["fish"]
 	_check(G.res["pryp"] > used * 1.9 and G.res["salt"] < 10, "тараня з сіллю: риби %.1f -> припасів %.1f" % [used, G.res["pryp"]])
+	# пари
+	G.reset_save(); G.popups.clear()
+	var w_hero = G.people[0]
+	var w_ostap = G.people[1]
+	var w_odarka = G.people[3]
+	var lt0 := G.lad_target()
+	_check(G.couples_home() == 1 and lt0 >= G.LAD_BASE + 2.0, "пара вдома піднімає лад: %.0f" % lt0)
+	_check(not G.can_go_kind(w_odarka, "war") and G.can_go_kind(G.people[2], "war"), "жінки на війну не йдуть")
+	G.talers = 500; G.res["honey"] = 50
+	_check(G.send_svaty(int(w_hero["id"])) and G.spouse_of(w_hero) != null and G.people.size() == 5, "свати привели дружину господареві")
+	var w_wife = G.spouse_of(w_hero)
+	_check(w_wife["sex"] == "f" and w_wife["kind"] == "druzhyna", "дружина — жінка з родини")
+	# чекає з дороги і жалоба
+	G.assign(int(w_ostap["id"]), "")
+	w_ostap["away"] = true
+	_check(G.family_mult(w_odarka) < 1.0, "Одарка чекає Остапа: ×%.1f" % G.family_mult(w_odarka))
+	w_ostap["away"] = false
+	var lad_b := G.lad
+	G._person_gone(w_ostap, true); G.people.erase(w_ostap)
+	_check(G.grieving(w_odarka) and G.is_single(w_odarka) and G.lad < lad_b, "загибель чоловіка: жалоба й лад падає")
+	G.res["fish"] = 300; G.res["grain"] = 300
+	G.advance(3600 * 49)
+	_check(not G.grieving(w_odarka), "жалоба минає")
+	# весілля двох вільних
+	var w_petro = G.people[1] if G.people[1]["name"].begins_with("Петро") else G.people[2]
+	G.talers = 100; G.res["honey"] = 20
+	_check(G.marry(int(w_petro["id"]), int(w_odarka["id"])) and G.spouse_of(w_petro) == w_odarka, "весілля Петра й Одарки")
+	G.save_game(); G.load_game()
+	_check(int(G.person_by_id(int(w_petro["id"]))["spouse"]) == int(w_odarka["id"]), "пари зберігаються")
+	var fem := 0
+	for i in 40:
+		if G.make_person("naimyt")["sex"] == "f": fem += 1
+	_check(fem > 5 and fem < 30, "на ярмарку наймаються й жінки (%d з 40)" % fem)
 	G.reset_save()
 	get_tree().quit()

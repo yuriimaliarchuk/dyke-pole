@@ -735,6 +735,8 @@ func _pick_worker(id: String) -> void:
 			parts.append("%s ×%.2f" % [G.mood_name(p).to_lower(), G.mood_mult(p)])
 			if G.fatigue_mult(p, id) < 1.0:
 				parts.append("утома ×%.1f" % G.fatigue_mult(p, id))
+		if G.family_mult(p) < 1.0:
+			parts.append("%s ×%.1f" % ["жалоба" if G.grieving(p) else "чекає своїх", G.family_mult(p)])
 		choices.append({"text": "%s · разом ×%.1f\n%s · %s" % [p["name"], m, ", ".join(parts), where], "cb": func(): G.assign(pid, id)})
 	choices.append({"text": "Скасувати", "cb": func(): pass})
 	show_dialog("Хто піде: %s" % G.B(id)["name"].to_lower(),
@@ -865,7 +867,16 @@ func _people_sheet() -> void:
 			v.add_child(vd)
 			sheet_box.add_child(card)
 			continue
-		v.add_child(_label("%s · %s" % [G.kind_name(p["kind"]), status], 20, C_MUTED))
+		v.add_child(_label("%s · %s" % [G.kind_name(p["kind"], p.get("sex", "m")), status], 20, C_MUTED))
+		var sp = G.spouse_of(p)
+		if sp != null:
+			var who := "Дружина" if p.get("sex", "m") == "m" else "Чоловік"
+			var fam := "%s: %s" % [who, "ти" if sp["kind"] == "hero" else sp["name"]]
+			if G.spouse_away(p):
+				fam += " · [color=%s]чекає з дороги, робота ×%.1f[/color]" % [_hex(C_BAD), G.MISSING_MULT]
+			v.add_child(_rich(fam, 20))
+		if G.grieving(p):
+			v.add_child(_rich("[color=%s]У жалобі ще %s: робота ×%.1f[/color]" % [_hex(C_BAD), G.fmt_time(float(p["grief_until"]) - G.clock), G.GRIEF_MULT], 20))
 		if not p["away"] and p["job"] != "" and not G.on_shift(p):
 			v.add_child(_label("Постійний працівник: без настрою дня й утоми", 20, C_MUTED))
 		if not p["away"] and (p["job"] == "" or G.on_shift(p)):
@@ -878,10 +889,15 @@ func _people_sheet() -> void:
 				line += "\n[color=%s]Утома: %d-та зміна поспіль на цій роботі (×%.1f)[/color]" % [_hex(C_BAD), G.streak_for(p, p["job"]), G.fatigue_mult(p, p["job"])]
 			v.add_child(_rich(line, 20))
 		for t in p["traits"]:
-			v.add_child(_rich("[b]%s[/b] — %s" % [G.TRAITS[t]["name"], G.TRAITS[t]["desc"]], 20))
+			v.add_child(_rich("[b]%s[/b] — %s" % [G.trait_name(t, p), G.TRAITS[t]["desc"]], 20))
+		var pid: int = int(p["id"])
+		var btns: Array = []
 		if p["job"] != "" and not p["away"]:
-			var pid: int = int(p["id"])
-			v.add_child(_button("Зняти з роботи", func(): G.assign(pid, "")))
+			btns.append(_button("Зняти з роботи", func(): G.assign(pid, "")))
+		if G.is_single(p) and not p["away"]:
+			btns.append(_button("Весілля…", func(): _open_wedding(pid)))
+		if not btns.is_empty():
+			v.add_child(_row(btns))
 		sheet_box.add_child(card)
 
 
@@ -941,8 +957,8 @@ func _map_sheet() -> void:
 		var ci: int = i
 		var tr: Array[String] = []
 		for t in c["traits"]:
-			tr.append("%s (%s)" % [G.TRAITS[t]["name"], G.TRAITS[t]["desc"]])
-		sheet_box.add_child(_rich("[b]%s[/b]\n%s" % [c["name"], "; ".join(tr)], 20))
+			tr.append("%s (%s)" % [G.trait_name(t, c), G.TRAITS[t]["desc"]])
+		sheet_box.add_child(_rich("[b]%s[/b] · %s\n%s" % [c["name"], G.kind_name("naimyt", c.get("sex", "m")), "; ".join(tr)], 20))
 		sheet_box.add_child(_live(_button("Найняти · %d тал." % G.HIRE_COST, func(): G.hire(ci)), Callable(),
 			func(): return G.talers < G.HIRE_COST or G.free_housing() <= 0))
 	if G.free_housing() <= 0:
@@ -1050,7 +1066,7 @@ func _expedition_block(kind: String) -> void:
 	sheet_box.add_child(_row([minus, n_lbl, plus]))
 	sheet_box.add_child(_live(_rich("", 21), func():
 		var n := trade_n if kind == "trade" else war_n
-		var can := G.free_people().filter(func(p): return G.can_go(p)).size()
+		var can := G.free_people().filter(func(p): return G.can_go_kind(p, kind)).size()
 		var need := G.supplies_need(kind, n)
 		var have := int(G.res["pryp"])
 		return "Можуть піти (без роботи чи з додаткових місць): [b]%d[/b]\nПрипаси в дорогу: [b]%d[/b], є [color=%s]%d[/color] (заготівля або ярмарок)" % [
@@ -1073,6 +1089,31 @@ func _expedition_block(kind: String) -> void:
 		func(): return "Вирушати · %d год" % int(pl["hours"]),
 		func(): return G.expedition_reason(kind, trade_n if kind == "trade" else war_n) != ""))
 	sheet_box.add_child(_live(_label("", 20, C_BAD), func(): return G.expedition_reason(kind, trade_n if kind == "trade" else war_n)))
+
+
+func _open_wedding(pid: int) -> void:
+	var p = G.person_by_id(pid)
+	if p == null:
+		return
+	var choices: Array = []
+	var cost := "%d тал., %d меду" % [G.WEDDING_TALERS, G.WEDDING_HONEY]
+	for q in G.match_candidates(p):
+		var qid: int = int(q["id"])
+		var tr: Array[String] = []
+		for t in q["traits"]:
+			tr.append(G.trait_name(t, q))
+		var qn: String = "тобою" if q["kind"] == "hero" else q["name"]
+		choices.append({"text": "Побратися з %s · %s\n%s" % [qn, cost, ", ".join(tr)], "disabled": G.wedding_reason(p) != "",
+			"cb": func(): G.marry(pid, qid)})
+	if p.get("sex", "m") == "m":
+		var r := G.svaty_reason(p)
+		choices.append({"text": "Послати сватів в округу · %d тал., %d меду\n%s" % [G.SVATY_TALERS + G.WEDDING_TALERS, G.WEDDING_HONEY,
+			r if r != "" else "Молода прийде на хутір і займе місце в хаті"], "disabled": r != "", "cb": func(): G.send_svaty(pid)})
+	var who: String = "Тобі" if p["kind"] == "hero" else p["name"]
+	var txt := "%s час подумати про пару. Подружжя вдома піднімає лад, а весілля — свято на весь хутір (лад +%d).\n\nАле пам'ятай: коли один у дорозі, другий сумує, а якщо не повернеться — горе." % [who, int(G.WEDDING_LAD)]
+	if choices.is_empty():
+		txt += "\n\nВільних наречених на хуторі нема. Найми когось на ярмарку."
+	show_dialog("Весілля", txt, choices, true)
 
 
 func _local_value(cargo: Dictionary) -> int:
@@ -1125,7 +1166,7 @@ func _next_popup() -> void:
 	match p["type"]:
 		"intro":
 			show_dialog("Лист від старого Сірка",
-				"[i]Сину, коли читатимеш це, мене вже не буде. Зимівник над Самарою тепер твій. Хата ще стоїть, комора теж, а ставок занедбав я на старість, та й поле заросло.\n\nЗі мною лишилися двоє: Остап — рибалка від Бога, і Петро — наймит, ледачий, але незлий. Бережи їх.\n\nВідбудуй хутір, і тебе шануватиме товариство. А що далі — сам побачиш.[/i]\n\n— Сірко",
+				"[i]Сину, коли читатимеш це, мене вже не буде. Зимівник над Самарою тепер твій. Хата ще стоїть, комора теж, а ставок занедбав я на старість, та й поле заросло.\n\nЗі мною лишилися Остап — рибалка від Бога, його Одарка, що варить так, як ніхто на Самарі, і Петро — наймит, ледачий, але незлий. Бережи їх.\n\nА сам не барися з жінкою. Хутір без господині — то не хутір, а курінь.\n\nВідбудуй хутір, і тебе шануватиме товариство. А що далі — сам побачиш.[/i]\n\n— Сірко",
 				[{"text": "Взятися до роботи", "cb": func(): pass}])
 		"summary":
 			var lines: Array[String] = []
