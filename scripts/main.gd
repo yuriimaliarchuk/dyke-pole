@@ -6,7 +6,7 @@ extends Control
 const KhutirView := preload("res://scripts/khutir_view.gd")
 const MapView := preload("res://scripts/map_view.gd")
 const W := 720.0
-const TOP_H := 172.0
+const TOP_H := 128.0
 const VIEW_H := 800.0
 const NAV_H := 104.0
 const H := 1280.0
@@ -239,6 +239,11 @@ func _build() -> void:
 	top_bar.add_theme_font_size_override("bold_font_size", 24)
 	top_bar.add_theme_font_override("bold_font", serif_bold)
 	top.add_child(top_bar)
+	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.mouse_filter = Control.MOUSE_FILTER_STOP
+	top.gui_input.connect(func(ev):
+		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT and not ev.pressed and not dlg.visible:
+			_show_storage())
 	speed_btn = _button("×1", _cycle_speed)
 	speed_btn.position = Vector2(W - 92, 12)
 	speed_btn.size = Vector2(80, 44)
@@ -733,22 +738,46 @@ func _refresh_top() -> void:
 	var kh_col := _hex(C_BAD) if G.eating_raw or G.res["kharch"] < 1.0 else _hex(C_TEXT)
 	var res_line := "[color=%s]Талери[/color] %d  [color=%s]Червінці[/color] %d  [color=%s]Люди[/color] %d/%d  [color=%s]Лад[/color] [color=%s]%d%s[/color]  [color=%s]Харч[/color] [color=%s]%s[/color]" % [
 		m, G.talers, m, G.chervintsi, m, G.people.size(), G.housing(), m, lad_col, int(G.lad), "↓" if falling else "", m, kh_col, _num(G.res["kharch"])]
-	var r: Dictionary = G.res
-	var store := G.storage()
-	var gparts: Array[String] = []
-	for rk in ["wood", "fish", "grain", "honey", "wool", "powder", "salt", "pryp"]:
-		if rk in ["honey", "wool", "powder", "salt"] and r[rk] < 1.0:
-			continue
-		gparts.append("[color=%s]%s[/color] %s" % [m, G.RES[rk]["name"], _num(r[rk])])
-	var goods := "  ".join(gparts)
-	if gparts.size() > 5:
-		goods = "  ".join(gparts.slice(0, 4)) + "\n" + "  ".join(gparts.slice(4))
+	var full := G.full_goods()
 	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.shift_end - G.clock)]
 	var season_line := "[color=%s]%s[/color]   [color=%s]ще %s[/color]" % [_hex(C_GOLD) if G.yield_known() else _hex(C_TEXT), G.season_text(), m, G.fmt_time(G.season_end - G.clock)]
-	season_line += "   [color=%s]Комора на[/color] %d" % [m, store]
-	var t := "%s\n%s\n%s\n[font_size=18]%s[/font_size]" % [rank_line, season_line, res_line, goods.replace("  ", " ")]
+	season_line += ("   [color=%s]Комора повна ▸[/color]" % _hex(C_BAD)) if not full.is_empty() else ("   [color=%s]Комора ▸[/color]" % m)
+	var t := "%s\n%s\n%s" % [rank_line, season_line, res_line]
 	if top_bar.text != t:
 		top_bar.text = t
+
+
+## Рядок «У коморі: …» для потрібних механіці ресурсів; повне — червоним.
+func _stock_line(keys: Array) -> String:
+	var parts: Array[String] = []
+	var cap := G.storage()
+	for r in keys:
+		var v: float = G.res[r]
+		var col := _hex(C_BAD) if v >= cap - 0.5 else _hex(C_TEXT)
+		parts.append("%s [color=%s][b]%d[/b][/color]" % [G.RES[r]["name"].to_lower(), col, int(v)])
+	return "[color=%s]У коморі:[/color] %s  [color=%s](місця на %d)[/color]" % [_hex(C_MUTED), ", ".join(parts), _hex(C_MUTED), cap]
+
+
+const STORAGE_HINT := {"wood": "лісопилка → будівництво", "fish": "ставок → кухня, заготівля, ярмарок",
+	"grain": "поле → кухня, заготівля", "honey": "пасіка → страви, гуляння, шляхи", "wool": "кошара → шляхи, ярмарок",
+	"powder": "кузня → походи, варта", "salt": "чумаки → тараня", "kharch": "кухня → їжа хутора", "pryp": "заготівля → валки й походи"}
+
+
+## Повний перелік запасів. light — для світлого діалогу (темне чорнило замість світлого тексту).
+func _storage_text(light := false) -> String:
+	var cap := G.storage()
+	var txt := "#3d2b19" if light else _hex(C_TEXT)
+	var mut := "#7a6448" if light else _hex(C_MUTED)
+	var lines: Array[String] = ["[b]Усе в коморі[/b] — місця на %d кожного добра" % cap]
+	for r in ["wood", "fish", "grain", "honey", "wool", "powder", "salt", "kharch", "pryp"]:
+		var v: float = G.res[r]
+		var col := "#a8321f" if v >= cap - 0.5 else ("#9a6a12" if v >= cap * 0.8 else txt)
+		lines.append("[color=%s][b]%s[/b] %d[/color][color=%s] / %d · %s[/color]" % [col, G.RES[r]["name"], int(v), mut, cap, STORAGE_HINT.get(r, "")])
+	return "\n".join(lines)
+
+
+func _show_storage() -> void:
+	show_dialog("Комора", _storage_text(true), [{"text": "Добре", "cb": func(): pass}], true)
 
 
 func _set_tab(t: String) -> void:
@@ -793,6 +822,8 @@ func _building_panel(id: String) -> void:
 		var rname: String = G.RES[b["produces"]]["name"].to_lower()
 		panel_box.add_child(_live(_rich(""), func():
 			return "Виробляє [b]%.1f %s/год[/b]   ·   готово %d з %d" % [G.building_rate(id), rname, int(G.buildings[id]["ready"]), int(G.ready_cap(id))]))
+		var pr: String = b["produces"]
+		panel_box.add_child(_live(_rich("", 20), func(): return _stock_line([pr])))
 		panel_box.add_child(_live(_button("Зібрати", func(): view.collect_fx(id, G.collect(id))),
 			func(): return "Зібрати", func(): return G.buildings[id]["ready"] < 1.0))
 		panel_box.add_child(_live(_button("", func(): G.fill_now(id)),
@@ -806,6 +837,7 @@ func _building_panel(id: String) -> void:
 		panel_box.add_child(_label("Ця хата: %d місць. Усього на хуторі: %d людей з %d" % [int(b["housing"][bd["level"] - 1]), G.people.size(), G.housing()], 22))
 	if ty == "komora":
 		panel_box.add_child(_label("Ця комора: +%d місця для кожного добра. Усього: %d" % [int(b["storage"][bd["level"] - 1]), G.storage()], 22))
+		panel_box.add_child(_live(_rich("", 21), _storage_text))
 	if ty == "varta":
 		panel_box.add_child(_live(_label("", 22), func(): return "Оборона хутора: %d (варта + порох до 10)" % int(G.defense())))
 
@@ -832,6 +864,7 @@ func _building_panel(id: String) -> void:
 			if G.diet != "" and (float(rec["work"]) > 0.0 or int(rec["lad"]) > 0):
 				txt += "\n[b]Раціон діє:[/b] %s" % rec["desc"].substr(rec["desc"].find(".") + 2)
 			return txt))
+		panel_box.add_child(_live(_rich("", 20), func(): return _stock_line(["fish", "grain", "honey", "kharch"])))
 		panel_box.add_child(_label("Що варимо:", 20, C_MUTED))
 		var rh := HFlowContainer.new()
 		rh.add_theme_constant_override("h_separation", 8)
@@ -851,6 +884,7 @@ func _building_panel(id: String) -> void:
 		panel_box.add_child(rh)
 		panel_box.add_child(_label("%s: %s" % [G.RECIPES[G.kitchen_recipe]["name"], G.RECIPES[G.kitchen_recipe]["desc"]], 19, C_MUTED))
 	if ty == "zahotivlia" and bd["level"] > 0:
+		panel_box.add_child(_live(_rich("", 20), func(): return _stock_line(["fish", "grain", "salt", "pryp"])))
 		panel_box.add_child(_live(_rich("", 20), func():
 			var r := G.type_rate("zahotivlia")
 			var st := "не сушить" if G.zahot_mode == "off" else "сушить [b]%.1f/год[/b]" % r
@@ -925,6 +959,7 @@ func _build_button(id: String, verb: String) -> void:
 		func(): return "%s · %d тал.%s · %s" % [verb, cost, (" · %d дерева" % G.build_wood(id)) if G.build_wood(id) > 0 else "", t],
 		func(): return G.build_block_reason(id) != ""))
 	panel_box.add_child(_live(_label("", 20, C_BAD), func(): return G.build_block_reason(id)))
+	panel_box.add_child(_live(_rich("", 19), func(): return "У тебе: [b]%d[/b] тал., [b]%d[/b] дерева" % [G.talers, int(G.res["wood"])]))
 
 
 func _pick_worker(id: String) -> void:
@@ -1082,6 +1117,7 @@ func _people_sheet() -> void:
 		lines.append("Харч: їдять [b]%.1f/год[/b], кухня варить [color=%s][b]%.1f/год[/b][/color]" % [eat, col, prod])
 		lines.append("Наймитів: %d, платня %d тал. на добу" % [G.naimyt_count(), int(G.naimyt_count() * G.WAGE_PER_DAY)])
 		return "\n".join(lines)))
+	sheet_box.add_child(_live(_rich("", 20), func(): return _stock_line(["honey"])))
 	sheet_box.add_child(_live(_button("", func(): G.feast()),
 		func(): return "Влаштувати гуляння (лад +%d) · %d тал., %d меду" % [int(G.FEAST_LAD), G.FEAST_COST_TALERS, G.FEAST_COST_HONEY],
 		func(): return G.feast_reason() != ""))
@@ -1239,6 +1275,7 @@ func _map_vorozhka() -> void:
 func _map_sich() -> void:
 	# Січ
 	mbox.add_child(_label(G.PLACES["sich"]["desc"], 20, C_MUTED))
+	mbox.add_child(_live(_rich("", 20), func(): return "Є: [b]%d[/b] тал., " % G.talers + _stock_line(["powder", "honey"]).replace("[color=%s]У коморі:[/color] " % _hex(C_MUTED), "")))
 	for what in G.DONATE:
 		var w: String = what
 		var amount: int = G.DONATE[w][0]
@@ -1503,7 +1540,7 @@ func _open_build_menu() -> void:
 		if reason != "":
 			txt += "\n" + reason
 		choices.append({"text": txt, "disabled": reason != "", "cb": func(): _start_placing(tt)})
-	show_dialog("Що будуємо?", "Обери будівлю, а тоді місце на землі.", choices, true)
+	show_dialog("Що будуємо?", "Обери будівлю, а тоді місце на землі.\nУ тебе: [b]%d[/b] тал., [b]%d[/b] дерева." % [G.talers, int(G.res["wood"])], choices, true)
 
 
 func _start_placing(t: String) -> void:

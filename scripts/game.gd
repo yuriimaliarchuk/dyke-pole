@@ -1073,6 +1073,16 @@ func ready_cap(b: String) -> float:
 	return maxf(10.0, building_rate(b) * READY_CAP_HOURS)
 
 
+## Яке добро вже заповнило комору (для попередження вгорі).
+func full_goods() -> Array[String]:
+	var out: Array[String] = []
+	var cap := storage()
+	for r in ["wood", "fish", "grain", "honey", "wool", "powder", "salt", "pryp"]:
+		if res[r] >= cap - 0.5:
+			out.append(RES[r]["name"].to_lower())
+	return out
+
+
 func storage() -> int:
 	var n := 0
 	for b in of_type("komora", 1):
