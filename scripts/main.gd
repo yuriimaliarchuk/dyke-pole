@@ -1,15 +1,17 @@
 extends Control
-## Головний екран (мобільний портрет 720x1280): верхня панель, хутір, контекстна панель знизу,
-## вкладки «Люди», «Мапа», «Завдання» як аркуші поверх хутора, діалоги подій.
+## Головний екран (горизонтальний 1280x720): верхня панель, хутір чи мапа ліворуч, контекстна панель
+## праворуч, вкладки знизу; «Люди» й «Завдання» — аркуші на весь екран; діалоги подій посередині.
 ## Структура перебудовується лише на G.changed; живі числа (таймери, готове добро) оновлює _tick_live().
 
 const KhutirView := preload("res://scripts/khutir_view.gd")
 const MapView := preload("res://scripts/map_view.gd")
-const W := 720.0
-const TOP_H := 128.0
-const VIEW_H := 800.0
-const NAV_H := 104.0
-const H := 1280.0
+const W := 1280.0
+const H := 720.0
+const TOP_H := 72.0
+const NAV_H := 60.0
+const PANEL_W := 470.0               # бічна панель праворуч
+const VIEW_W := W - PANEL_W          # хутір і мапа ліворуч
+const AREA_H := H - TOP_H - NAV_H
 
 const C_BG := Color("#231b13")
 const C_PANEL := Color("#2f251a")
@@ -154,6 +156,16 @@ func _unwrap_width(box: Control) -> void:
 			_unwrap_width(ch)
 
 
+## Кнопки, що стоять стовпчиком на всю ширину, переносять довгий текст, щоб не розпирати бічну панель.
+## Кнопки в рядах і сітках лишаються в один рядок (інакше вони стискаються у смужки).
+func _wrap_buttons(n: Node) -> void:
+	for ch in n.get_children():
+		if ch is Button and n is VBoxContainer:
+			ch.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		if ch is Container:
+			_wrap_buttons(ch)
+
+
 func _type_legend() -> Control:
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 14)
@@ -226,8 +238,8 @@ func _build() -> void:
 	var top := PanelContainer.new()
 	top.position = Vector2.ZERO
 	top.size = Vector2(W, TOP_H)
-	var ts := _style(Color("#1c150e"), Color.TRANSPARENT, 0, 18, 10)
-	ts.content_margin_right = 110
+	var ts := _style(Color("#1c150e"), Color.TRANSPARENT, 0, 18, 8)
+	ts.content_margin_right = 220
 	ts.border_width_bottom = 2
 	ts.border_color = C_LINE
 	top.add_theme_stylebox_override("panel", ts)
@@ -235,8 +247,8 @@ func _build() -> void:
 	top_bar = RichTextLabel.new()
 	top_bar.bbcode_enabled = true
 	top_bar.scroll_active = false
-	top_bar.add_theme_font_size_override("normal_font_size", 20)
-	top_bar.add_theme_font_size_override("bold_font_size", 24)
+	top_bar.add_theme_font_size_override("normal_font_size", 19)
+	top_bar.add_theme_font_size_override("bold_font_size", 22)
 	top_bar.add_theme_font_override("bold_font", serif_bold)
 	top.add_child(top_bar)
 	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -245,14 +257,14 @@ func _build() -> void:
 		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT and not ev.pressed and not dlg.visible:
 			_show_storage())
 	speed_btn = _button("×1", _cycle_speed)
-	speed_btn.position = Vector2(W - 92, 12)
+	speed_btn.position = Vector2(W - 200, 14)
 	speed_btn.size = Vector2(80, 44)
 	speed_btn.custom_minimum_size = Vector2(80, 44)
 	speed_btn.add_theme_font_size_override("font_size", 18)
 	speed_btn.tooltip_text = "Швидкість часу (для тестів)"
 	add_child(speed_btn)
 	var ev_btn := _button("Подія", func(): G.force_event())
-	ev_btn.position = Vector2(W - 92, 64)
+	ev_btn.position = Vector2(W - 104, 14)
 	ev_btn.size = Vector2(80, 44)
 	ev_btn.custom_minimum_size = Vector2(80, 44)
 	ev_btn.add_theme_font_size_override("font_size", 17)
@@ -262,7 +274,7 @@ func _build() -> void:
 	# Хутір
 	view_clip = Control.new()
 	view_clip.position = Vector2(0, TOP_H)
-	view_clip.size = Vector2(W, H - TOP_H - NAV_H)
+	view_clip.size = Vector2(VIEW_W, AREA_H)
 	view_clip.clip_contents = true
 	add_child(view_clip)
 	view = KhutirView.new()
@@ -275,7 +287,7 @@ func _build() -> void:
 	# Мапа Запоріжжя
 	map_clip = Control.new()
 	map_clip.position = Vector2(0, TOP_H)
-	map_clip.size = Vector2(W, H - TOP_H - NAV_H)
+	map_clip.size = Vector2(VIEW_W, AREA_H)
 	map_clip.clip_contents = true
 	map_clip.visible = false
 	add_child(map_clip)
@@ -284,13 +296,13 @@ func _build() -> void:
 	map_clip.add_child(map_view)
 	map_view.place_tapped.connect(func(_id): _queue_refresh())
 
-	# Нижня контекстна панель
+	# Бічна контекстна панель праворуч
 	var pnl := PanelContainer.new()
 	panel = pnl
-	pnl.position = Vector2(0, TOP_H + VIEW_H)
-	pnl.size = Vector2(W, H - TOP_H - VIEW_H - NAV_H)
-	var ps := _style(C_PANEL, Color.TRANSPARENT, 0, 22, 14)
-	ps.border_width_top = 2
+	pnl.position = Vector2(VIEW_W, TOP_H)
+	pnl.size = Vector2(PANEL_W, AREA_H)
+	var ps := _style(C_PANEL, Color.TRANSPARENT, 0, 20, 14)
+	ps.border_width_left = 2
 	ps.border_color = C_LINE
 	pnl.add_theme_stylebox_override("panel", ps)
 	add_child(pnl)
@@ -317,7 +329,7 @@ func _build() -> void:
 	# Аркуш вкладок (поверх хутора і панелі)
 	sheet = PanelContainer.new()
 	sheet.position = Vector2(0, TOP_H)
-	sheet.size = Vector2(W, H - TOP_H - NAV_H)
+	sheet.size = Vector2(W, AREA_H)
 	sheet.add_theme_stylebox_override("panel", _style(C_PANEL, Color.TRANSPARENT, 0, 24, 18))
 	sheet.visible = false
 	add_child(sheet)
@@ -342,7 +354,7 @@ func _build() -> void:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size = Vector2(0, NAV_H)
 		b.add_theme_font_override("font", serif_bold)
-		b.add_theme_font_size_override("font_size", 24)
+		b.add_theme_font_size_override("font_size", 22)
 		for st in ["normal", "hover", "pressed", "hover_pressed"]:
 			var s := _style(Color("#1c150e") if st == "normal" else Color("#2a2016"), Color.TRANSPARENT, 0, 4, 4)
 			s.border_width_top = 2
@@ -354,8 +366,8 @@ func _build() -> void:
 	# Тост: короткі повідомлення поверх хутора
 	toast = PanelContainer.new()
 	toast.add_theme_stylebox_override("panel", _style(Color(0.12, 0.09, 0.05, 0.9), C_LINE, 12, 18, 10))
-	toast.position = Vector2(40, TOP_H + 14)
-	toast.custom_minimum_size = Vector2(W - 80, 0)
+	toast.position = Vector2(20, TOP_H + 12)
+	toast.custom_minimum_size = Vector2(VIEW_W - 40, 0)
 	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast.visible = false
 	add_child(toast)
@@ -365,7 +377,7 @@ func _build() -> void:
 	toast_text.scroll_active = false
 	toast_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast_text.add_theme_font_size_override("normal_font_size", 22)
-	toast_text.custom_minimum_size = Vector2(W - 116, 0)
+	toast_text.custom_minimum_size = Vector2(VIEW_W - 76, 0)
 	toast.add_child(toast_text)
 
 	# Діалог
@@ -452,7 +464,7 @@ func _label(text: String, fsize := 22, col := C_TEXT, wrap := true) -> Label:
 	l.add_theme_color_override("font_color", col)
 	if wrap:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.custom_minimum_size = Vector2(620, 0)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return l
 
 
@@ -467,7 +479,7 @@ func _rich(bb: String, fsize := 22) -> RichTextLabel:
 	r.bbcode_enabled = true
 	r.fit_content = true
 	r.scroll_active = false
-	r.custom_minimum_size = Vector2(620, 0)
+	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r.add_theme_font_size_override("normal_font_size", fsize)
 	r.add_theme_font_size_override("bold_font_size", fsize)
 	r.add_theme_font_override("bold_font", serif_bold)
@@ -561,13 +573,17 @@ func _refresh() -> void:
 		_cell_panel(view.sel_cell)
 	else:
 		_goal_card(panel_box, true)
+	_wrap_buttons(panel_box)
 	_layout_panel()
 	sheet.visible = tab == "people" or tab == "goals"
+	var sst := _style(C_PANEL, Color.TRANSPARENT, 0, 24 if tab == "people" else 200, 18)
+	sheet.add_theme_stylebox_override("panel", sst)
 	if sheet.visible:
 		_clear(sheet_box)
 		match tab:
 			"people": _people_sheet()
 			"goals": _goals_sheet()
+		_wrap_buttons(sheet_box)
 
 
 ## Нижній аркуш: вищий, коли вибрано будівлю чи розміщуємо нову; камера показує вибране над аркушем.
@@ -578,17 +594,10 @@ func _layout_panel() -> void:
 	if tab == "map":
 		_layout_map_panel()
 		return
-	var ph := 250.0
-	if view.selected != "" or view.placing != "":
-		ph = 470.0 if view.selected != "" else 330.0
-	elif view.sel_cell.x >= 0:
-		ph = 400.0
-	panel.position = Vector2(0, H - NAV_H - ph)
-	panel.size = Vector2(W, ph)
-	build_fab.position = Vector2(W - 220, panel.position.y - 84)
+	build_fab.position = Vector2(VIEW_W - 224, TOP_H + AREA_H - 84)
 	build_fab.visible = view.placing == "" and view.selected == "" and view.sel_cell.x < 0 and tab == "khutir"
-	view.clip_size = Vector2(W, H - TOP_H - NAV_H)
-	var visible_h := H - NAV_H - ph - TOP_H
+	view.clip_size = Vector2(VIEW_W, AREA_H)
+	var visible_h := AREA_H
 	var focus := view.selected if view.selected != "" else ("ghost:%s" % str(view.ghost) if view.placing != "" else ("cell:%s" % str(view.sel_cell) if view.sel_cell.x >= 0 else ""))
 	if focus != _last_focus:
 		_last_focus = focus
@@ -604,18 +613,14 @@ var _last_map_focus := ""
 
 
 func _layout_map_panel() -> void:
-	var ph := 300.0 if map_view.selected == "" else 440.0
-	panel.position = Vector2(0, H - NAV_H - ph)
-	panel.size = Vector2(W, ph)
 	build_fab.visible = false
-	var visible_h := H - NAV_H - ph - TOP_H
-	# мапа займає лише видиму над панеллю частину, тож будь-яке місце можна підтягнути в поле зору
-	map_clip.size = Vector2(W, visible_h)
+	var visible_h := AREA_H
+	map_clip.size = Vector2(VIEW_W, AREA_H)
 	map_view.clip_size = map_clip.size
 	map_view.pan(Vector2.ZERO)
 	if not _map_centered:
 		_map_centered = true
-		map_view.zoom_at(1.0, Vector2.ZERO)
+		map_view.zoom_at(0.75, Vector2.ZERO)
 		map_view.center_on(map_view.place_pos("khutir"), visible_h, false)
 	var sel := map_view.selected
 	if sel != _last_map_focus:
@@ -716,10 +721,10 @@ func _show_map_legend() -> void:
 
 
 func _start_camera() -> void:
-	view.clip_size = Vector2(W, H - TOP_H - NAV_H)
+	view.clip_size = Vector2(VIEW_W, AREA_H)
 	var hata := G.first_of("hata")
 	var pt: Vector2 = view.rect_of(hata).get_center() if hata != "" else view.land_size() / 2.0
-	view.center_on(pt, H - NAV_H - 250.0 - TOP_H, false)
+	view.center_on(pt, AREA_H, false)
 
 
 func _clear(box: Control) -> void:
@@ -742,7 +747,7 @@ func _refresh_top() -> void:
 	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.shift_end - G.clock)]
 	var season_line := "[color=%s]%s[/color]   [color=%s]ще %s[/color]" % [_hex(C_GOLD) if G.yield_known() else _hex(C_TEXT), G.season_text(), m, G.fmt_time(G.season_end - G.clock)]
 	season_line += ("   [color=%s]Комора повна ▸[/color]" % _hex(C_BAD)) if not full.is_empty() else ("   [color=%s]Комора ▸[/color]" % m)
-	var t := "%s\n%s\n%s" % [rank_line, season_line, res_line]
+	var t := "%s     %s\n%s" % [rank_line, season_line, res_line]
 	if top_bar.text != t:
 		top_bar.text = t
 
@@ -1124,6 +1129,12 @@ func _people_sheet() -> void:
 	sheet_box.add_child(_live(_label("", 19, C_MUTED), func(): return G.feast_reason()))
 	sheet_box.add_child(HSeparator.new())
 	sheet_box.add_child(_type_legend())
+	var pgrid := GridContainer.new()
+	pgrid.columns = 2
+	pgrid.add_theme_constant_override("h_separation", 14)
+	pgrid.add_theme_constant_override("v_separation", 14)
+	pgrid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sheet_box.add_child(pgrid)
 	for p in G.people:
 		var card := PanelContainer.new()
 		var tcol: Color = TYPE_COL[G.person_type(p)]
@@ -1147,7 +1158,8 @@ func _people_sheet() -> void:
 			vd.add_theme_font_override("font", serif)
 			v.add_child(vd)
 			_unwrap_width(v)
-			sheet_box.add_child(card)
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pgrid.add_child(card)
 			continue
 		v.add_child(_label("%s · %s" % [G.kind_name(p["kind"], p.get("sex", "m")), status], 20, C_MUTED))
 		var sp = G.spouse_of(p)
@@ -1181,7 +1193,8 @@ func _people_sheet() -> void:
 		if not btns.is_empty():
 			v.add_child(_row(btns))
 		_unwrap_width(v)
-		sheet_box.add_child(card)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pgrid.add_child(card)
 
 
 # ================= Мапа =================
@@ -1211,23 +1224,23 @@ func _map_road() -> void:
 func _map_yarmarok() -> void:
 	# Ярмарок
 	mbox.add_child(_label(G.PLACES["yarmarok"]["desc"], 20, C_MUTED))
+	# по рядку на добро: назва й запас ліворуч, «−10» і «+10» праворуч (вміщається в бічну панель)
 	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 8)
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 6)
 	for r in G.RES:
 		if not G.RES[r].get("trade", true):
 			continue
 		var rid: String = r
-		var nm := _label(G.RES[r]["name"], 22, C_TEXT, false)
-		nm.custom_minimum_size = Vector2(110, 0)
-		grid.add_child(nm)
-		grid.add_child(_live(_label("", 20, C_MUTED, false), func(): return "є %d · по %s" % [int(G.res[rid]), str(G.sell_price(rid))]))
+		var info := _live(_rich("", 19), func(): return "[b]%s[/b]\n[color=%s]є %d · по %s[/color]" % [G.RES[rid]["name"], _hex(C_MUTED), int(G.res[rid]), str(G.sell_price(rid))])
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(info)
 		var sb := _button("Продати 10", func(): G.sell(rid, 10))
 		var bb := _button("Купити 10 · %d" % (G.buy_price(rid) * 10), func(): G.buy(rid, 10))
 		for x in [sb, bb]:
-			x.add_theme_font_size_override("font_size", 19)
-			x.custom_minimum_size = Vector2(0, 54)
+			x.add_theme_font_size_override("font_size", 17)
+			x.custom_minimum_size = Vector2(0, 46)
 		grid.add_child(_live(sb, Callable(), func(): return G.res[rid] < 1.0))
 		grid.add_child(_live(bb, Callable(), func(): return G.talers < G.buy_price(rid) or G.res[rid] >= G.storage()))
 	mbox.add_child(grid)
@@ -1437,7 +1450,7 @@ func show_dialog(title: String, text: String, choices: Array, dismissable := fal
 	await get_tree().process_frame
 	# вміст вищий за екран — обмежуємо висоту й даємо прокрутку
 	var inner_h := dlg_inner.get_combined_minimum_size().y
-	dlg_scroll.custom_minimum_size = Vector2(572, minf(inner_h, H - 260.0))
+	dlg_scroll.custom_minimum_size = Vector2(572, minf(inner_h, H - 210.0))
 	dlg.reset_size()
 	await get_tree().process_frame
 	dlg.reset_size()
@@ -1553,7 +1566,7 @@ func _start_placing(t: String) -> void:
 
 ## Перша вільна клітинка, найближча до центру видимої частини.
 func _suggest_cell(t: String) -> Vector2i:
-	var center := (Vector2(view.clip_size.x, (H - NAV_H - 330.0 - TOP_H)) / 2.0 - view.position) / view.zoom
+	var center := (Vector2(view.clip_size.x, AREA_H) / 2.0 - view.position) / view.zoom
 	var cc := view.cell_at(center)
 	var best := Vector2i(-1, -1)
 	var best_d := 1e9
