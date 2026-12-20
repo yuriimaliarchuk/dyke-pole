@@ -11,11 +11,16 @@ signal popup_ready          # з'явилась подія чи підсумок
 const START_TALERS := 60
 const START_CHERVINTSI := 20
 const START_RES := {"fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "kharch": 24, "pryp": 0}
+## Раціон: кухня з кухарем годує всіх, скільки б людей не було. Рецепт вирішує, що з комори
+## йде в казан і який бонус дає ситий хутір. Кращі страви відкриває рівень кухні.
 const RECIPES := {
-	"yushka": {"name": "Юшка", "in": {"fish": 1.0}, "out": 1.0, "desc": "риба → харч"},
-	"khlib":  {"name": "Хліб", "in": {"grain": 1.0}, "out": 1.25, "desc": "зерно → більше харчу"},
-	"kulish": {"name": "Куліш", "in": {"fish": 0.5, "grain": 0.5}, "out": 1.4, "desc": "риба й зерно → найбільше харчу, лад +5"},
+	"yushka":   {"name": "Юшка", "in": {"fish": 1.0}, "out": 1.0, "work": 0.0, "lad": 0, "level": 1, "desc": "риба. Ситно, без бонусу"},
+	"khlib":    {"name": "Хліб", "in": {"grain": 1.0}, "out": 1.25, "work": 0.05, "lad": 0, "level": 1, "desc": "зерно. Робота +5%"},
+	"kulish":   {"name": "Куліш", "in": {"fish": 0.5, "grain": 0.5}, "out": 1.4, "work": 0.10, "lad": 5, "level": 1, "desc": "риба й зерно. Робота +10%, лад +5"},
+	"korzhi":   {"name": "Медові коржі", "in": {"grain": 0.6, "honey": 0.4}, "out": 1.5, "work": 0.15, "lad": 8, "level": 2, "desc": "зерно й мед. Робота +15%, лад +8"},
+	"vecheria": {"name": "Святкова вечеря", "in": {"fish": 0.4, "grain": 0.4, "honey": 0.3}, "out": 1.6, "work": 0.20, "lad": 12, "level": 3, "desc": "риба, зерно й мед. Робота +20%, лад +12"},
 }
+const KITCHEN_BUFFER_H := 6.0       # кухня тримає харчу на стільки годин наперед, не більше
 const ZAHOT_MODES := {"off": "Не сушити", "taranya": "Тараня (з риби)", "sukhari": "Сухарі (із зерна)", "both": "Тараня й сухарі"}
 const RAW_EAT_LAD_H := 1.0          # якщо харчу нема, їдять сировину сухом'ятку: лад падає, але повільно
 const LEVEL_MULT := [1.0, 1.3, 1.7]
@@ -95,7 +100,7 @@ var season_forecast := ""        # що сказала ворожка ("" — н
 var lyho := 0.0                  # приховане лихо (для знаків, наступний крок)
 var kitchen_recipe := "yushka"
 var zahot_mode := "off"
-var _kulish_active := false
+var diet := ""                      # що їсть хутір зараз (рецепт), "" — без бонусу
 var eating_raw := false          # для UI: люди їдять сировину, бо харчу нема
 var starving := false            # для UI: нема ні харчу, ні сировини
 var unpaid := false              # для UI: наймитам не заплатили
@@ -156,6 +161,7 @@ func new_game() -> void:
 	for t in START_LAYOUT:
 		_new_building(t, START_LAYOUT[t], 0 if t == "stavok" else 1)
 	kitchen_recipe = "yushka"
+	diet = ""
 	zahot_mode = "off"
 	people = []
 	_add_person({"name": "Ти", "kind": "hero", "traits": ["pratsovytyi"]})
@@ -224,6 +230,8 @@ func load_game() -> bool:
 	season_yield = d.get("season_yield", "normal"); season_forecast = d.get("season_forecast", "normal")
 	lyho = d.get("lyho", 0.0)
 	kitchen_recipe = d.get("kitchen_recipe", "yushka"); zahot_mode = d.get("zahot_mode", "off")
+	if not RECIPES.has(kitchen_recipe):
+		kitchen_recipe = "yushka"
 	for r in RES:
 		if not res.has(r):
 			res[r] = float(START_RES.get(r, 0))
@@ -233,6 +241,17 @@ func load_game() -> bool:
 		buildings[b]["build_to"] = int(buildings[b]["build_to"])
 		var cl: Array = buildings[b]["cell"]
 		buildings[b]["cell"] = [int(cl[0]), int(cl[1])]
+	# Якщо місць стало менше (баланс змінився) — зайвих людей знімаємо з роботи
+	for b in buildings:
+		var ws := workers(b)
+		var over := ws.size() - slots(b)
+		for p in ws:
+			if over <= 0:
+				break
+			if p.get("slot", "") == "extra" or slots(b) == 0:
+				p["job"] = ""
+				p["slot"] = ""
+				over -= 1
 	for b in buildings:
 		_normalize_slots(b)
 	popups = []
@@ -357,6 +376,7 @@ func _sim(sec: float) -> void:
 		need -= raw
 	eating_raw = raw > 0.000001
 	starving = need > 0.000001
+	diet = kitchen_recipe if (not eating_raw and not starving and kitchen_ok()) else ""
 	if need_total > 0.0:
 		if need > 0.000001:
 			lad -= HUNGER_LAD_H * h * (need / need_total)
@@ -669,9 +689,14 @@ func lad_target() -> float:
 	for p in people:
 		if "spivak" in p["traits"] and not p["away"]:
 			t += 5.0
-	if _kulish_active:
-		t += 5.0
-	return minf(t, 85.0)
+	if diet != "":
+		t += float(RECIPES[diet]["lad"])
+	return minf(t, 90.0)
+
+
+## Бонус раціону до всієї роботи.
+func diet_mult() -> float:
+	return 1.0 + (float(RECIPES[diet]["work"]) if diet != "" else 0.0)
 
 
 func lad_mult() -> float:
@@ -759,7 +784,7 @@ func building_rate(b: String) -> float:
 	var r := 0.0
 	for p in workers(b):
 		r += base * work_mult(p, b)
-	return r * LEVEL_MULT[bd["level"] - 1] * lad_mult() * season_mult(b)
+	return r * LEVEL_MULT[bd["level"] - 1] * lad_mult() * season_mult(b) * diet_mult()
 
 
 func ready_cap(b: String) -> float:
@@ -1234,7 +1259,7 @@ func lad_explain() -> Array:
 	elif eating_raw:
 		out.append(["харчу нема, їдять сировину сухом'ятку (−%d/год). Перевір кухню" % int(RAW_EAT_LAD_H), false])
 	if not kitchen_has_raw() and workers_of_type("kukhnia").size() > 0:
-		out.append(["кухні нема з чого варити %s: бракує сировини" % RECIPES[kitchen_recipe]["name"].to_lower(), false])
+		out.append(["кухні нема з чого варити %s: бракує %s" % [RECIPES[kitchen_recipe]["name"].to_lower(), kitchen_missing()], false])
 	elif workers_of_type("kukhnia").is_empty():
 		out.append(["на кухні нікого: харч ніхто не варить", false])
 	if unpaid:
@@ -1247,8 +1272,8 @@ func lad_explain() -> Array:
 			out.append(["після свята лад поволі спадає до %d" % int(t), true])
 		else:
 			out.append(["лад стоїть на звичному рівні %d" % int(t), true])
-	if _kulish_active:
-		out.append(["куліш на кухні: +5 до звичного рівня", true])
+	if diet != "" and int(RECIPES[diet]["lad"]) > 0:
+		out.append(["%s на кухні: +%d до звичного рівня" % [RECIPES[diet]["name"].to_lower(), int(RECIPES[diet]["lad"])], true])
 	return out
 
 
@@ -1551,14 +1576,18 @@ func _take_raw(amount: float) -> float:
 	return _take("fish", tf) + _take("grain", take - tf)
 
 
+## Кухня з кухарем варить стільки, скільки з'їдять, і тримає запас на KITCHEN_BUFFER_H годин.
 func _run_kitchen(h: float) -> void:
-	_kulish_active = false
-	var units := type_rate("kukhnia") * h
-	if units <= 0.0:
+	if workers_of_type("kukhnia").is_empty():
 		return
+	if recipe_locked(kitchen_recipe):
+		kitchen_recipe = "yushka"
 	var rec: Dictionary = RECIPES[kitchen_recipe]
 	var out: float = rec["out"]
-	units = minf(units, maxf(0.0, storage() - res["kharch"]) / out)
+	var eat := home_count() * FOOD_PER_PERSON_H
+	var want: float = eat * h + eat * KITCHEN_BUFFER_H - float(res["kharch"])
+	want = minf(want, maxf(0.0, storage() - res["kharch"]))
+	var units: float = want / out
 	for r in rec["in"]:
 		units = minf(units, (res[r] + _ready_of(r)) / float(rec["in"][r]))
 	if units <= 0.0:
@@ -1566,7 +1595,6 @@ func _run_kitchen(h: float) -> void:
 	for r in rec["in"]:
 		_take(r, units * float(rec["in"][r]))
 	res["kharch"] += units * out
-	_kulish_active = kitchen_recipe == "kulish"
 
 
 func _run_zahotivlia(h: float) -> void:
@@ -1596,16 +1624,36 @@ func kitchen_has_raw() -> bool:
 	return true
 
 
+## Кухня справна: є кухар і є з чого варити.
+func kitchen_ok() -> bool:
+	return not workers_of_type("kukhnia").is_empty() and kitchen_has_raw()
+
+
+func kitchen_missing() -> String:
+	var miss: Array[String] = []
+	for r in RECIPES[kitchen_recipe]["in"]:
+		if res[r] + _ready_of(r) < 0.5:
+			miss.append(RES[r]["name"].to_lower())
+	return ", ".join(miss)
+
+
+## Для UI: [харчу на год, {сировина: на год}] — кухня варить рівно стільки, скільки їдять.
 func kitchen_flow() -> Array:
-	var rate := type_rate("kukhnia") if kitchen_has_raw() else 0.0
 	var rec: Dictionary = RECIPES[kitchen_recipe]
+	var eat := home_count() * FOOD_PER_PERSON_H if kitchen_ok() else 0.0
 	var ins := {}
 	for r in rec["in"]:
-		ins[r] = rate * float(rec["in"][r])
-	return [rate * float(rec["out"]), ins]
+		ins[r] = eat / float(rec["out"]) * float(rec["in"][r])
+	return [eat, ins]
+
+
+func recipe_locked(r: String) -> bool:
+	return max_level("kukhnia") < int(RECIPES[r]["level"])
 
 
 func set_recipe(r: String) -> void:
+	if not RECIPES.has(r) or recipe_locked(r):
+		return
 	kitchen_recipe = r
 	changed.emit()
 

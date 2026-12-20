@@ -604,22 +604,35 @@ func _building_panel(id: String) -> void:
 			for r in f[1]:
 				parts.append("%.1f %s" % [f[1][r], G.RES[r]["name"].to_lower()])
 			var eat := G.home_count() * G.FOOD_PER_PERSON_H
-			var col := _hex(C_GOOD) if f[0] >= eat else _hex(C_BAD)
-			var warn := "\n[color=%s]Харчу нема: люди їдять сировину сухом'ятку, лад падає.[/color]" % _hex(C_BAD) if G.eating_raw else ""
-			if not G.kitchen_has_raw():
-				warn += "\n[color=%s]Нема сировини для рецепту «%s». Обери інший або збери рибу чи зерно.[/color]" % [_hex(C_BAD), G.RECIPES[G.kitchen_recipe]["name"]]
-			return "Варить [color=%s][b]%.1f харчу/год[/b][/color] (їдять %.1f/год), бере %s/год%s" % [col, f[0], eat, " + ".join(parts) if not parts.is_empty() else "—", warn]))
+			var txt := ""
+			if G.workers_of_type("kukhnia").is_empty():
+				txt = "[color=%s]На кухні нікого: хутір їсть сировину сухом'ятку, лад падає.[/color]" % _hex(C_BAD)
+			elif not G.kitchen_has_raw():
+				txt = "[color=%s]Нема з чого варити «%s»: бракує %s. Обери іншу страву або збери сировину.[/color]" % [_hex(C_BAD), G.RECIPES[G.kitchen_recipe]["name"], G.kitchen_missing()]
+			else:
+				txt = "[color=%s]Годує всіх: %d їдців, %.1f харчу/год[/color], бере %s/год" % [_hex(C_GOOD), G.home_count(), eat, " + ".join(parts)]
+			var rec: Dictionary = G.RECIPES[G.kitchen_recipe]
+			if G.diet != "" and (float(rec["work"]) > 0.0 or int(rec["lad"]) > 0):
+				txt += "\n[b]Раціон діє:[/b] %s" % rec["desc"].substr(rec["desc"].find(".") + 2)
+			return txt))
+		panel_box.add_child(_label("Що варимо:", 20, C_MUTED))
 		var rh := HFlowContainer.new()
 		rh.add_theme_constant_override("h_separation", 8)
+		rh.add_theme_constant_override("v_separation", 8)
 		for rk in G.RECIPES:
 			var rid: String = rk
-			var rb := _button(G.RECIPES[rk]["name"], func(): G.set_recipe(rid))
+			var locked: bool = G.recipe_locked(rk)
+			var label: String = G.RECIPES[rk]["name"]
+			if locked:
+				label += " · з %d рів." % int(G.RECIPES[rk]["level"])
+			var rb := _button(label, func(): G.set_recipe(rid))
 			rb.toggle_mode = true
 			rb.button_pressed = G.kitchen_recipe == rk
+			rb.disabled = locked
 			rb.tooltip_text = G.RECIPES[rk]["desc"]
 			rh.add_child(rb)
 		panel_box.add_child(rh)
-		panel_box.add_child(_label(G.RECIPES[G.kitchen_recipe]["desc"], 19, C_MUTED))
+		panel_box.add_child(_label("%s: %s" % [G.RECIPES[G.kitchen_recipe]["name"], G.RECIPES[G.kitchen_recipe]["desc"]], 19, C_MUTED))
 	if ty == "zahotivlia" and bd["level"] > 0:
 		panel_box.add_child(_live(_rich("", 20), func():
 			var r := G.type_rate("zahotivlia")

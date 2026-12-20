@@ -167,7 +167,21 @@ func _ready() -> void:
 	G.set_recipe("kulish"); G.res["fish"] = 30; G.res["grain"] = 30
 	var g0: float = G.res["grain"]
 	G.advance(3600)
-	_check(G.res["grain"] < g0 and G._kulish_active and G.lad_target() > G.LAD_BASE, "куліш бере і рибу, і зерно, лад-ціль %.0f" % G.lad_target())
+	_check(G.res["grain"] < g0 and G.diet == "kulish" and G.lad_target() > G.LAD_BASE, "куліш бере і рибу, і зерно, лад-ціль %.0f" % G.lad_target())
+	var r_k: float = G.diet_mult()
+	_check(absf(r_k - 1.10) < 0.001, "куліш: робота ×%.2f" % r_k)
+	G.set_recipe("korzhi")
+	_check(G.kitchen_recipe == "kulish", "медові коржі закриті на 1 рівні кухні")
+	# одна кухня годує десятьох
+	G.reset_save(); G.popups.clear()
+	while G.people.size() < 10:
+		var np: Dictionary = G.people[0].duplicate(true)
+		np["id"] = 900 + G.people.size(); np["job"] = ""; np["slot"] = ""
+		G.people.append(np)
+	G.res["fish"] = 200; G.res["kharch"] = 0
+	G.advance(3600 * 6)
+	_check(not G.eating_raw and not G.starving and G.diet == "yushka", "одна кухня годує 10 людей (харч %.1f, риба %.1f)" % [G.res["kharch"], G.res["fish"]])
+	_check(G.res["kharch"] <= 10 * G.KITCHEN_BUFFER_H + 1.0, "кухня не переводить усю рибу в харч (харч %.1f)" % G.res["kharch"])
 	# заготівля
 	G.talers = 999; G.vplyv = 40
 	_build("zahotivlia"); G.advance(31 * 60)
