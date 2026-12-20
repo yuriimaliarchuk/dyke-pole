@@ -111,6 +111,7 @@ func _draw() -> void:
 	_draw_paused_points()
 	for id in data["places"]:
 		_draw_place(id)
+	_draw_ambient()
 	for e in G.expeditions:
 		_draw_expedition(e)
 
@@ -225,6 +226,97 @@ func along(pts: Array, f: float) -> Vector2:
 	return P(pts[0])
 
 
+# ================= Життя на мапі =================
+
+## Точка на шляху, що ходить туди й назад за period секунд.
+func _shuttle(pts: Array, period: float, offset: float) -> Array:
+	var u := fmod(_t / period + offset, 1.0)
+	var f := u * 2.0 if u < 0.5 else (1.0 - u) * 2.0
+	var a := along(pts, f)
+	var b := along(pts, clampf(f + (0.01 if u < 0.5 else -0.01), 0.0, 1.0))
+	return [a, signf(b.x - a.x) if absf(b.x - a.x) > 0.01 else 1.0]
+
+
+func _draw_ambient() -> void:
+	# чужі чумацькі вози на шляхах
+	var k := 0
+	for rid in ["solonyi", "kuchmanskyi", "chornyi"]:
+		var sh := _shuttle(data["routes"][rid], 150.0 + k * 40.0, 0.31 * k + 0.17)
+		_draw_cart(sh[0], sh[1], 0.55, 0.9)
+		k += 1
+	# козацькі чайки на Дніпрі
+	for i in 2:
+		var sh := _shuttle(data["dnipro"], 70.0 + i * 25.0, 0.5 * i)
+		_draw_boat(sh[0], sh[1], 0.75, 0.8)
+	# кораблі в морі
+	for i in 2:
+		var x := 300.0 + 220.0 * sin(_t / (60.0 + i * 17.0) + i * 2.0)
+		var dx := cos(_t / (60.0 + i * 17.0) + i * 2.0)
+		_draw_boat(P([x, 640 + i * 16]), signf(dx), 0.7, 1.4)
+	# татарський роз'їзд у степу біля Перекопу
+	var a := _t * 0.25
+	var rc := P([700, 500]) + Vector2(cos(a) * 70.0, sin(a) * 22.0)
+	_draw_riders(rc, -signf(sin(a)), 3, Color("#5a3a20"), 0.55)
+	# птахи над степом
+	for i in 4:
+		var bx := fmod(_t * (14.0 + i * 3.0) + i * 230.0, 1900.0) - 50.0
+		var by := 300.0 + i * 140.0 + sin(_t * 0.7 + i) * 20.0
+		_draw_bird(Vector2(bx, by), i)
+
+
+func _draw_cart(c: Vector2, dir: float, alpha: float, sc: float) -> void:
+	var bob := sin(_t * 6.0 + c.x) * 0.8
+	draw_set_transform(c + Vector2(0, bob), 0.0, Vector2(dir * sc, sc))
+	var ink := Color(INK, alpha)
+	# віл попереду
+	draw_set_transform(c + Vector2(0, bob), 0.0, Vector2(dir * sc, sc * 0.7))
+	draw_circle(Vector2(16, -6), 7.0, Color(0.55, 0.45, 0.35, alpha))
+	draw_set_transform(c + Vector2(0, bob), 0.0, Vector2(dir * sc, sc))
+	draw_circle(Vector2(24, -8), 3.4, Color(0.50, 0.40, 0.30, alpha))
+	draw_line(Vector2(24, -11), Vector2(28, -14), ink, 1.4)
+	draw_line(Vector2(12, -2), Vector2(12, 2), ink, 1.6)
+	draw_line(Vector2(20, -2), Vector2(20, 2), ink, 1.6)
+	# віз із поклажею
+	draw_rect(Rect2(Vector2(-14, -12), Vector2(20, 9)), Color(0.62, 0.45, 0.28, alpha), true)
+	draw_rect(Rect2(Vector2(-14, -12), Vector2(20, 9)), ink, false, 1.4)
+	draw_circle(Vector2(-4, -15), 6.0, Color(0.90, 0.86, 0.74, alpha))
+	draw_line(Vector2(6, -6), Vector2(12, -6), ink, 1.4)
+	for wx in [-10.0, 2.0]:
+		draw_circle(Vector2(wx, -2), 4.2, Color(0.35, 0.25, 0.15, alpha))
+		draw_arc(Vector2(wx, -2), 4.2, 0, TAU, 12, ink, 1.2, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_boat(c: Vector2, dir: float, alpha: float, sc: float) -> void:
+	var bob := sin(_t * 2.0 + c.x * 0.01) * 1.5
+	draw_set_transform(c + Vector2(0, bob), 0.0, Vector2(dir * sc, sc))
+	var hull := PackedVector2Array([Vector2(-14, -3), Vector2(14, -3), Vector2(10, 3), Vector2(-10, 3)])
+	draw_colored_polygon(hull, Color(0.45, 0.30, 0.18, alpha))
+	draw_line(Vector2(0, -3), Vector2(0, -20), Color(INK, alpha), 1.4)
+	draw_colored_polygon(PackedVector2Array([Vector2(1, -19), Vector2(12, -6), Vector2(1, -6)]), Color(0.95, 0.92, 0.84, alpha))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_riders(c: Vector2, dir: float, n: int, col: Color, alpha: float) -> void:
+	for i in n:
+		var o := Vector2(-i * 16.0 * dir, sin(_t * 9.0 + i) * 1.5)
+		var p := c + o
+		draw_set_transform(p, 0.0, Vector2(dir, 1.0) * 0.5)
+		draw_circle(Vector2.ZERO, 7.0, Color(col, alpha))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		draw_circle(p + Vector2(4 * dir, -4), 2.4, Color(col.darkened(0.2), alpha))
+		draw_circle(p + Vector2(0, -9), 2.6, Color(INK, alpha))
+		draw_line(p + Vector2(0, -9), p + Vector2(8 * dir, -20), Color(INK, alpha * 0.9), 1.2)
+
+
+func _draw_bird(c: Vector2, i: int) -> void:
+	var fl := sin(_t * 6.0 + i) * 3.0
+	var col := Color(INK, 0.5)
+	for j in 3:
+		var p := c + Vector2(j * 14.0 - (j % 2) * 4.0, j * 6.0)
+		draw_polyline(PackedVector2Array([p + Vector2(-6, -fl), p, p + Vector2(6, -fl)]), col, 1.6, true)
+
+
 func _draw_expedition(e: Dictionary) -> void:
 	var c := expedition_pos(e)
 	if e["waiting"]:
@@ -233,9 +325,17 @@ func _draw_expedition(e: Dictionary) -> void:
 				c = P(data["customs"][cs["name"]])
 	var war: bool = e["kind"] == "war"
 	var col := Color("#8a2f1f") if war else Color("#6e4a22")
-	draw_circle(c, 20, Color(HALO, 0.95))
-	draw_circle(c, 16, col)
-	_label("загін" if war else "валка", c + Vector2(0, -26), 18, col, false)
+	draw_circle(c + Vector2(0, -8), 28, Color(HALO, 0.55))
+	var rid: String = e.get("route", "solonyi") if not war else "war"
+	var nxt: Vector2 = expedition_pos({"kind": e["kind"], "route": rid, "start": float(e["start"]) - 60.0, "end": float(e["end"]) - 60.0})
+	var dir := signf(nxt.x - c.x) if absf(nxt.x - c.x) > 0.01 else 1.0
+	if e["waiting"]:
+		dir = 1.0
+	if war:
+		_draw_riders(c + Vector2(8, 0), dir, 3, Color("#7a2a1a"), 1.0)
+	else:
+		_draw_cart(c, dir, 1.0, 1.3)
+	_label("загін" if war else "валка", c + Vector2(0, -34), 18, col, false)
 	if e["waiting"]:
 		var pulse := 1.0 + 0.15 * sin(_t * 6.0)
 		draw_circle(c + Vector2(22, -22), 14 * pulse, Color("#c9a23a"))

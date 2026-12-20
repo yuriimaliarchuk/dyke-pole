@@ -32,6 +32,12 @@ var _dragging := false
 var _press_gp := Vector2.ZERO
 var _last_gp := Vector2.ZERO
 var _pan_tween: Tween
+var _walkers := {}                 # id людини -> {pos, target, wait, mode, phase, anchor}
+var _smoke: Array = []
+var _smoke_acc := 0.0
+const WALK_SPEED := 46.0
+const CLOTH := [Color("#a8241e"), Color("#2f4f86"), Color("#36693f"), Color("#733462")]
+const SKIRT := [Color("#b0342a"), Color("#2f6b45"), Color("#34508a"), Color("#7a3a66")]
 
 
 func _ready() -> void:
@@ -135,7 +141,155 @@ func center_on(point: Vector2, visible_h: float, animate := true) -> void:
 
 # ================= Ефекти =================
 
+# ================= Життя на хуторі: люди й дим =================
+
+func _home_spot() -> Vector2:
+	var h := G.first_of("hata")
+	if h == "":
+		return land_size() / 2.0
+	var r := rect_of(h)
+	return Vector2(randf_range(r.position.x + 12, r.end.x - 12), r.end.y + randf_range(4, 16))
+
+
+func _work_spot(b: String) -> Vector2:
+	var r := rect_of(b)
+	return Vector2(randf_range(r.position.x + 12, r.end.x - 12), r.end.y + randf_range(-4, 14))
+
+
+func _wander_spot() -> Vector2:
+	var c := _home_spot()
+	return (c + Vector2(randf_range(-170, 170), randf_range(-60, 120))).clamp(Vector2(20, 20), land_size() - Vector2(20, 20))
+
+
+func _update_walkers(delta: float) -> void:
+	var seen := {}
+	for p in G.people:
+		if p["away"]:
+			continue
+		var id: int = int(p["id"])
+		seen[id] = true
+		var job: String = p["job"]
+		var anchor: String = job if job != "" and G.buildings.has(job) and G.buildings[job]["level"] > 0 else ""
+		if not _walkers.has(id):
+			var hp := _home_spot()
+			_walkers[id] = {"pos": hp, "target": hp, "wait": randf_range(0.0, 2.0), "mode": "home", "phase": randf() * TAU, "anchor": anchor}
+		var w: Dictionary = _walkers[id]
+		if w["anchor"] != anchor:
+			w["anchor"] = anchor
+			w["target"] = _work_spot(anchor) if anchor != "" else _wander_spot()
+			w["mode"] = "work" if anchor != "" else "wander"
+			w["wait"] = 0.0
+		var pos: Vector2 = w["pos"]
+		var tgt: Vector2 = w["target"]
+		if pos.distance_to(tgt) > 2.0:
+			w["pos"] = pos.move_toward(tgt, WALK_SPEED * delta)
+			w["phase"] = float(w["phase"]) + delta * 11.0
+			continue
+		w["wait"] = float(w["wait"]) - delta
+		if float(w["wait"]) > 0.0:
+			continue
+		if anchor != "":
+			if w["mode"] == "home" or randf() < 0.85:
+				w["mode"] = "work"
+				w["target"] = _work_spot(anchor)
+				w["wait"] = randf_range(3.0, 9.0)
+			else:
+				w["mode"] = "home"
+				w["target"] = _home_spot()
+				w["wait"] = randf_range(2.0, 4.0)
+		else:
+			w["mode"] = "wander"
+			w["target"] = _wander_spot()
+			w["wait"] = randf_range(2.0, 6.0)
+	for id in _walkers.keys():
+		if not seen.has(id):
+			_walkers.erase(id)
+
+
+func _update_smoke(delta: float) -> void:
+	_smoke_acc += delta
+	if _smoke_acc > 0.45:
+		_smoke_acc = 0.0
+		for b in G.buildings:
+			var t := G.T(b)
+			if G.buildings[b]["level"] <= 0 or not (t == "hata" or t == "kukhnia"):
+				continue
+			var ir := icon_rect(b)
+			var at := ir.position + (Vector2(0.66, 0.16) if t == "hata" else Vector2(0.51, 0.36)) * ir.size
+			_smoke.append({"pos": at + Vector2(randf_range(-3, 3), 0), "t": 0.0, "drift": randf_range(6, 16)})
+	for p in _smoke:
+		p["t"] += delta
+		p["pos"] += Vector2(p["drift"], -22.0) * delta
+	_smoke = _smoke.filter(func(p): return p["t"] < 2.6)
+
+
+func _draw_smoke() -> void:
+	for p in _smoke:
+		var k: float = p["t"] / 2.6
+		draw_circle(p["pos"], 5.0 + 11.0 * k, Color(0.88, 0.86, 0.82, 0.45 * (1.0 - k)))
+
+
+func _draw_people() -> void:
+	var order: Array = _walkers.keys()
+	order.sort_custom(func(a, b): return _walkers[a]["pos"].y < _walkers[b]["pos"].y)
+	for id in order:
+		var p = G.person_by_id(int(id))
+		if p == null:
+			continue
+		_draw_person(p, _walkers[id])
+
+
+func _draw_person(p: Dictionary, w: Dictionary) -> void:
+	var f: Vector2 = w["pos"]
+	var moving: bool = f.distance_to(w["target"]) > 2.0
+	var sw := sin(float(w["phase"])) * 3.2 if moving else 0.0
+	var bob := absf(sin(float(w["phase"]))) * 1.2 if moving else 0.0
+	var kind: String = p["kind"]
+	var female: bool = p.get("sex", "m") == "f"
+	var vid: int = int(p["id"])
+	var skin := Color("#e8c4a0")
+	var body := Color("#f1ead8")
+	if kind == "hero":
+		body = Color("#a8241e")
+	elif kind == "kozak":
+		body = CLOTH[vid % CLOTH.size()]
+	elif kind == "vorozhka":
+		body = Color("#2a1f2a")
+	# тінь
+	draw_set_transform(f, 0.0, Vector2(1.0, 0.35))
+	draw_circle(Vector2.ZERO, 7.0, Color(0.2, 0.13, 0.06, 0.28))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var hip := f + Vector2(0, -7 - bob)
+	if female or kind == "vorozhka":
+		var skirt: Color = SKIRT[vid % SKIRT.size()] if kind != "vorozhka" else body
+		draw_colored_polygon(PackedVector2Array([hip + Vector2(-3, -2), hip + Vector2(3, -2), hip + Vector2(6 + sw * 0.3, 7), hip + Vector2(-6 + sw * 0.3, 7)]), skirt)
+		draw_polyline(PackedVector2Array([hip + Vector2(-3, -2), hip + Vector2(-6 + sw * 0.3, 7), hip + Vector2(6 + sw * 0.3, 7), hip + Vector2(3, -2)]), INK, 1.2, true)
+	else:
+		var legs := Color("#3a2a1e") if kind != "hero" else Color("#2f3f6e")
+		draw_line(hip, f + Vector2(-2 + sw, 0), legs, 2.4, true)
+		draw_line(hip, f + Vector2(2 - sw, 0), legs, 2.4, true)
+	var torso := Rect2(hip + Vector2(-3.5, -9), Vector2(7, 9))
+	draw_rect(torso, body if not female else Color("#f1ead8"), true)
+	draw_rect(torso, INK, false, 1.2)
+	if kind == "hero":
+		draw_line(hip + Vector2(-3.5, -3), hip + Vector2(3.5, -3), Color("#e0b440"), 1.6)
+	var head := hip + Vector2(0, -12.5)
+	draw_circle(head, 3.4, skin)
+	draw_arc(head, 3.4, 0, TAU, 12, INK, 1.1, true)
+	if female and int(p.get("spouse", -1)) >= 0:
+		draw_arc(head, 3.6, PI, TAU, 10, SKIRT[(vid + 1) % SKIRT.size()], 2.4, true)
+	elif female:
+		draw_arc(head, 3.6, PI * 1.1, PI * 1.9, 8, Color("#d0342a"), 1.8, true)
+	elif kind == "naimyt":
+		draw_line(head + Vector2(-5.5, -2.4), head + Vector2(5.5, -2.4), Color("#d9b86a"), 2.4, true)
+		draw_rect(Rect2(head + Vector2(-2.6, -5.4), Vector2(5.2, 3)), Color("#d9b86a"), true)
+	elif kind == "kozak" or kind == "hero":
+		draw_line(head + Vector2(0, -3.4), head + Vector2(2.6, -5.4), Color("#2a1d12"), 1.6, true)
+
+
 func _process(delta: float) -> void:
+	_update_walkers(delta)
+	_update_smoke(delta)
 	for f in _floaters:
 		f["t"] += delta
 	_floaters = _floaters.filter(func(f): return f["t"] < 1.2)
@@ -194,6 +348,9 @@ func _draw() -> void:
 	order.sort_custom(func(a, c): return rect_of(a).end.y < rect_of(c).end.y)
 	for b in order:
 		_draw_building(b)
+	_draw_smoke()
+	if placing == "":
+		_draw_people()
 	if placing != "" and ghost.x >= 0:
 		_draw_ghost()
 	for pt in _particles:
