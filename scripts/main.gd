@@ -120,6 +120,58 @@ func _process(delta: float) -> void:
 
 # ================= Тема =================
 
+# ================= Портрети й типи жителів =================
+
+const TYPE_COL := {"hero": Color("#d4a640"), "kozak": Color("#b8433a"), "naimyt": Color("#9a7448"),
+	"rodyna": Color("#5e9a55"), "vorozhka": Color("#8a5aaa")}
+const TYPE_NAME := {"hero": "ти", "kozak": "козаки", "naimyt": "наймити й наймички", "rodyna": "родина", "vorozhka": "ворожка"}
+var _portraits := {}
+
+
+func _portrait(p: Dictionary, side := 96) -> Control:
+	var key := G.portrait_key(p)
+	if not _portraits.has(key):
+		_portraits[key] = load("res://assets/portraits/%s.png" % key)
+	var frame := PanelContainer.new()
+	var st := _style(Color("#1c150e"), TYPE_COL[G.person_type(p)], 12, 3, 3, 4)
+	frame.add_theme_stylebox_override("panel", st)
+	var tr := TextureRect.new()
+	tr.texture = _portraits[key]
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.custom_minimum_size = Vector2(side, side)
+	frame.add_child(tr)
+	frame.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	return frame
+
+
+## Мітки з переносом мають мінімальну ширину на весь екран; у картці з портретом її знімаємо.
+func _unwrap_width(box: Control) -> void:
+	for ch in box.get_children():
+		if ch is Label or ch is RichTextLabel:
+			ch.custom_minimum_size.x = 0
+		elif ch is Container:
+			_unwrap_width(ch)
+
+
+func _type_legend() -> Control:
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 14)
+	flow.add_theme_constant_override("v_separation", 6)
+	for t in ["hero", "kozak", "naimyt", "rodyna", "vorozhka"]:
+		var sw := ColorRect.new()
+		sw.color = TYPE_COL[t]
+		sw.custom_minimum_size = Vector2(18, 18)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var l := _label(TYPE_NAME[t], 18, C_MUTED, false)
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 6)
+		h.add_child(sw)
+		h.add_child(l)
+		flow.add_child(h)
+	return flow
+
+
 func _style(bg: Color, border := Color.TRANSPARENT, radius := 10, ph := 16, pv := 12, bw := 2) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
@@ -1035,12 +1087,21 @@ func _people_sheet() -> void:
 		func(): return G.feast_reason() != ""))
 	sheet_box.add_child(_live(_label("", 19, C_MUTED), func(): return G.feast_reason()))
 	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_type_legend())
 	for p in G.people:
 		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", _style(Color("#3a2e21"), C_LINE, 10, 18, 14))
+		var tcol: Color = TYPE_COL[G.person_type(p)]
+		var cst := _style(Color("#3a2e21"), tcol, 10, 14, 12, 2)
+		cst.border_width_left = 8
+		card.add_theme_stylebox_override("panel", cst)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 14)
+		card.add_child(hb)
+		hb.add_child(_portrait(p, 104))
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", 6)
-		card.add_child(v)
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_child(v)
 		var name_l := _title(p["name"], 26, C_TEXT)
 		v.add_child(name_l)
 		var status: String = "у поході" if p["away"] else ("робота: " + G.B(p["job"])["name"].to_lower() if p["job"] != "" else "без роботи")
@@ -1049,6 +1110,7 @@ func _people_sheet() -> void:
 			var vd := _label(G.PLACES["vorozhka"]["desc"], 20, Color("#d9c189"))
 			vd.add_theme_font_override("font", serif)
 			v.add_child(vd)
+			_unwrap_width(v)
 			sheet_box.add_child(card)
 			continue
 		v.add_child(_label("%s · %s" % [G.kind_name(p["kind"], p.get("sex", "m")), status], 20, C_MUTED))
@@ -1082,6 +1144,7 @@ func _people_sheet() -> void:
 			btns.append(_button("Весілля…", func(): _open_wedding(pid)))
 		if not btns.is_empty():
 			v.add_child(_row(btns))
+		_unwrap_width(v)
 		sheet_box.add_child(card)
 
 
@@ -1142,7 +1205,14 @@ func _map_yarmarok() -> void:
 		var tr: Array[String] = []
 		for t in c["traits"]:
 			tr.append("%s (%s)" % [G.trait_name(t, c), G.TRAITS[t]["desc"]])
-		mbox.add_child(_rich("[b]%s[/b] · %s\n%s" % [c["name"], G.kind_name("naimyt", c.get("sex", "m")), "; ".join(tr)], 20))
+		var ch := HBoxContainer.new()
+		ch.add_theme_constant_override("separation", 12)
+		ch.add_child(_portrait(c, 72))
+		var ctext := _rich("[b]%s[/b] · %s\n%s" % [c["name"], G.kind_name("naimyt", c.get("sex", "m")), "; ".join(tr)], 20)
+		ctext.custom_minimum_size.x = 0
+		ctext.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ch.add_child(ctext)
+		mbox.add_child(ch)
 		mbox.add_child(_live(_button("Найняти · %d тал." % G.HIRE_COST, func(): G.hire(ci)), Callable(),
 			func(): return G.talers < G.HIRE_COST or G.free_housing() <= 0))
 	if G.free_housing() <= 0:

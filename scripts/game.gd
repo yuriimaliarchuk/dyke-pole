@@ -549,6 +549,8 @@ func _add_person(p: Dictionary) -> Dictionary:
 	var person := {"id": next_id, "name": p.get("name", _random_name(sex)), "traits": p.get("traits", []),
 		"kind": p.get("kind", "naimyt"), "job": "", "away": false, "mood": "normal", "streak": 0, "last_job": "",
 		"sex": sex, "spouse": -1, "grief_until": 0.0}
+	if p.has("face"):
+		person["face"] = int(p["face"])
 	next_id += 1
 	people.append(person)
 	return person
@@ -593,7 +595,30 @@ func _random_traits(kind: String, sex: String = "m") -> Array:
 func make_person(kind: String, sex: String = "") -> Dictionary:
 	if sex == "":
 		sex = "f" if kind == "naimyt" and randf() < FEMALE_HIRE_CHANCE else "m"
-	return {"name": _random_name(sex), "kind": kind, "sex": sex, "traits": _random_traits(kind, sex)}
+	return {"name": _random_name(sex), "kind": kind, "sex": sex, "traits": _random_traits(kind, sex), "face": randi() % 1000}
+
+
+## Тип жителя для рамки й легенди: hero, kozak, naimyt, rodyna, vorozhka.
+func person_type(p: Dictionary) -> String:
+	match p.get("kind", "naimyt"):
+		"hero": return "hero"
+		"vorozhka": return "vorozhka"
+		"druzhyna": return "rodyna"
+		"kozak": return "kozak"
+	return "naimyt"
+
+
+## Назва файла портрета: варіант обличчя стабільний для людини; у жінок вінок змінюється на очіпок після весілля.
+func portrait_key(p: Dictionary) -> String:
+	var t := person_type(p)
+	if t == "hero" or t == "vorozhka":
+		return t
+	var seed: int = int(p["face"]) if p.has("face") else (int(p["id"]) * 7 + 3 if p.has("id") else absi(String(p.get("name", "")).hash()))
+	if p.get("sex", "m") == "f":
+		return "f%d_%s" % [seed % 6, "m" if int(p.get("spouse", -1)) >= 0 else "s"]
+	if t == "naimyt":
+		return "naimyt%d" % (seed % 5)
+	return "kozak%d" % (seed % 6)
 
 
 func trait_name(t: String, p: Dictionary) -> String:

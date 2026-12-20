@@ -434,5 +434,21 @@ func _ready() -> void:
 	var mid: Vector2 = mv.expedition_pos(e_fake)
 	_check(mid.distance_to(mv.P(G.MAP["routes"]["solonyi"][-1])) < 1.0, "валка на півдорозі часу стоїть у кінці шляху")
 	mv.free()
+	# портрети: файл існує для кожного жителя, у жінки змінюється після весілля
+	G.reset_save(); G.popups.clear()
+	var ok_p := true
+	for p in G.people:
+		if not ResourceLoader.exists("res://assets/portraits/%s.png" % G.portrait_key(p)): ok_p = false
+	_check(ok_p, "у кожного на старті є портрет")
+	var cand: Dictionary = G.make_person("naimyt", "f")
+	var k_single := G.portrait_key(cand)
+	G.talers = 200; G.hire(0)
+	var hired = G.people[-1]
+	var odarka_key := G.portrait_key(G.people[3])
+	_check(odarka_key.ends_with("_m") and k_single.ends_with("_s"), "заміжня в очіпку, неодружена у вінку")
+	var c0: Dictionary = G.market["candidates"][0]
+	var face_before := G.portrait_key(c0)
+	G.hire(0)
+	_check(G.portrait_key(G.people[-1]) == face_before, "після найму обличчя те саме, що на ярмарку")
 	G.reset_save()
 	get_tree().quit()

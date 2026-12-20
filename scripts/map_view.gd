@@ -7,9 +7,9 @@ signal place_tapped(id: String)
 const INK := Color("#3d2b19")
 const HALO := Color(0.96, 0.92, 0.80, 0.95)
 const ROUTE_COL := {"solonyi": Color("#8a4b1f"), "kuchmanskyi": Color("#2f5a6e"), "chornyi": Color("#3a2a20"), "war": Color("#8a2f1f")}
-const MS := 1.6                      # логічна одиниця мапи → пікселі
-const ZOOM_MIN := 0.6
-const ZOOM_MAX := 1.6
+const MS := 2.0                      # логічна одиниця мапи → пікселі (піксель у піксель з map_bg.png)
+const ZOOM_MIN := 0.45
+const ZOOM_MAX := 1.4
 const DRAG_START := 12.0
 
 var font: Font
@@ -120,7 +120,7 @@ func _draw_samara() -> void:
 	for a in data["samara"]:
 		pts.append(P(a))
 	draw_polyline(pts, Color("#3f6576"), 4.0, true)
-	_label("Самара", P([700, 268]), 18, Color(0.25, 0.38, 0.45, 0.85), true)
+	_label("Самара", P([772, 236]), 18, Color(0.25, 0.38, 0.45, 0.85), true)
 
 
 func _draw_paused_regions() -> void:
@@ -155,7 +155,7 @@ func _draw_route(rid: String) -> void:
 		for k in range(0, n, 2):
 			draw_line(a.lerp(b, float(k) / n), a.lerp(b, float(k + 1) / n), col, 4.0 if rid != "war" else 3.0, true)
 	if rid != "war":
-		var mid := P(pts[pts.size() / 2]).lerp(P(pts[pts.size() / 2 - 1]), 0.5)
+		var mid: Vector2 = P(data["route_labels"][rid]) if data.has("route_labels") and data["route_labels"].has(rid) else P(pts[pts.size() / 2]).lerp(P(pts[pts.size() / 2 - 1]), 0.5)
 		var rn: String = G.ROUTES[rid]["name"]
 		_label(rn + (" (закрито)" if locked else ""), mid + Vector2(0, -14), 19, Color(col, 1.0 if not locked else 0.6), true)
 
