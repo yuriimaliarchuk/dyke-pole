@@ -41,6 +41,15 @@ var dlg: PanelContainer
 var dlg_title: Label
 var dlg_text: RichTextLabel
 var dlg_buttons: VBoxContainer
+var dlg_scroll: ScrollContainer
+var dlg_inner: VBoxContainer
+var dlg_close: Button
+var _dlg_dismissable := false
+var _scrolls: Array = []          # прокрутки, які можна тягнути мишею
+var _drag_scroll: ScrollContainer
+var _drag_from := Vector2.ZERO
+var _drag_active := false
+var _drag_start_scroll := 0
 
 var live: Array = []
 var toast: PanelContainer
@@ -66,6 +75,32 @@ func _ready() -> void:
 	_refresh()
 	_start_camera()
 	_next_popup()
+
+
+## Прокрутка списків перетягуванням (миша на ПК так само, як палець на телефоні).
+## Короткий тап і далі натискає кнопки; потяг більше ніж на 14 пікселів — прокручує й не натискає.
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_drag_scroll = null
+			_drag_active = false
+			for sc in _scrolls:
+				var scc: ScrollContainer = sc
+				if scc.is_visible_in_tree() and scc.get_global_rect().has_point(event.position) and (not dlg.visible or scc == dlg_scroll):
+					_drag_scroll = scc
+					_drag_from = event.position
+					_drag_start_scroll = scc.scroll_vertical
+		else:
+			if _drag_active:
+				get_viewport().set_input_as_handled()
+			_drag_scroll = null
+			_drag_active = false
+	elif event is InputEventMouseMotion and _drag_scroll != null:
+		if not _drag_active and absf(event.position.y - _drag_from.y) > 14.0:
+			_drag_active = true
+		if _drag_active:
+			_drag_scroll.scroll_vertical = _drag_start_scroll - int(event.position.y - _drag_from.y)
+			get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -188,6 +223,7 @@ func _build() -> void:
 	add_child(pnl)
 	var pscroll := ScrollContainer.new()
 	pscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scrolls.append(pscroll)
 	pnl.add_child(pscroll)
 	panel_box = VBoxContainer.new()
 	panel_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -214,6 +250,7 @@ func _build() -> void:
 	add_child(sheet)
 	var sscroll := ScrollContainer.new()
 	sscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scrolls.append(sscroll)
 	sheet.add_child(sscroll)
 	sheet_box = VBoxContainer.new()
 	sheet_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -264,6 +301,10 @@ func _build() -> void:
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	dim.visible = false
+	dim.gui_input.connect(func(ev):
+		if _dlg_dismissable and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			_hide_dialog()
+			_next_popup())
 	add_child(dim)
 	dlg = PanelContainer.new()
 	var ds := _style(C_PAPER, Color("#7a5a30"), 14, 34, 30, 3)
@@ -274,15 +315,32 @@ func _build() -> void:
 	dlg.visible = false
 	add_child(dlg)
 	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 18)
+	dv.add_theme_constant_override("separation", 14)
 	dlg.add_child(dv)
+	var head := HBoxContainer.new()
+	dv.add_child(head)
 	dlg_title = Label.new()
 	dlg_title.add_theme_font_override("font", serif_bold)
 	dlg_title.add_theme_font_size_override("font_size", 34)
 	dlg_title.add_theme_color_override("font_color", Color("#4a2e12"))
 	dlg_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	dlg_title.custom_minimum_size = Vector2(572, 0)
-	dv.add_child(dlg_title)
+	dlg_title.custom_minimum_size = Vector2(500, 0)
+	dlg_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(dlg_title)
+	dlg_close = _button("×", func():
+		_hide_dialog()
+		_next_popup())
+	dlg_close.custom_minimum_size = Vector2(60, 56)
+	dlg_close.add_theme_font_size_override("font_size", 28)
+	dlg_close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	head.add_child(dlg_close)
+	dlg_scroll = ScrollContainer.new()
+	dlg_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scrolls.append(dlg_scroll)
+	dv.add_child(dlg_scroll)
+	dlg_inner = VBoxContainer.new()
+	dlg_inner.add_theme_constant_override("separation", 16)
+	dlg_scroll.add_child(dlg_inner)
 	dlg_text = RichTextLabel.new()
 	dlg_text.bbcode_enabled = true
 	dlg_text.fit_content = true
@@ -294,10 +352,10 @@ func _build() -> void:
 	dlg_text.add_theme_font_size_override("normal_font_size", 24)
 	dlg_text.add_theme_font_size_override("bold_font_size", 24)
 	dlg_text.add_theme_font_size_override("italics_font_size", 24)
-	dv.add_child(dlg_text)
+	dlg_inner.add_child(dlg_text)
 	dlg_buttons = VBoxContainer.new()
 	dlg_buttons.add_theme_constant_override("separation", 10)
-	dv.add_child(dlg_buttons)
+	dlg_inner.add_child(dlg_buttons)
 	move_child(speed_btn, get_child_count() - 1)   # кнопка швидкості завжди зверху, навіть над діалогом
 
 
@@ -658,7 +716,7 @@ func _pick_worker(id: String) -> void:
 		choices.append({"text": "%s · разом ×%.1f\n%s · %s" % [p["name"], m, ", ".join(parts), where], "cb": func(): G.assign(pid, id)})
 	choices.append({"text": "Скасувати", "cb": func(): pass})
 	show_dialog("Хто піде: %s" % G.B(id)["name"].to_lower(),
-		"На основному місці важать лише риси. На додатковому ще й настрій зміни та утома: хто кілька змін поспіль на одній роботі, той утомлюється.", choices)
+		"На основному місці важать лише риси. На додатковому ще й настрій зміни та утома: хто кілька змін поспіль на одній роботі, той утомлюється.", choices, true)
 
 
 # ================= Завдання =================
@@ -742,7 +800,7 @@ func _goals_sheet() -> void:
 				view.placing = ""
 				tab = "khutir"
 				_refresh()},
-			{"text": "Ні", "cb": func(): pass}])))
+			{"text": "Ні", "cb": func(): pass}], true)))
 
 
 # ================= Люди =================
@@ -958,7 +1016,10 @@ func _local_value(cargo: Dictionary) -> int:
 
 # ================= Діалоги =================
 
-func show_dialog(title: String, text: String, choices: Array) -> void:
+## dismissable: діалог можна закрити хрестиком чи тапом поза ним (меню, вибір); події — ні.
+func show_dialog(title: String, text: String, choices: Array, dismissable := false) -> void:
+	_dlg_dismissable = dismissable
+	dlg_close.visible = dismissable
 	dlg_title.text = title
 	dlg_text.text = text
 	_clear(dlg_buttons)
@@ -973,6 +1034,11 @@ func show_dialog(title: String, text: String, choices: Array) -> void:
 		dlg_buttons.add_child(b)
 	dim.visible = true
 	dlg.visible = true
+	dlg_scroll.scroll_vertical = 0
+	await get_tree().process_frame
+	# вміст вищий за екран — обмежуємо висоту й даємо прокрутку
+	var inner_h := dlg_inner.get_combined_minimum_size().y
+	dlg_scroll.custom_minimum_size = Vector2(572, minf(inner_h, H - 260.0))
 	dlg.reset_size()
 	await get_tree().process_frame
 	dlg.reset_size()
@@ -1049,12 +1115,11 @@ func _open_build_menu() -> void:
 		match bd.get("terrain", ""):
 			"near_water": where = " · біля води"
 			"plough": where = " · на ріллі"
-		var txt := "%s · %d тал. · %d з %d%s" % [bd["name"], int(bd["cost"][0]), G.type_count(t), G.type_limit(t), where]
+		var txt := "%s · %d тал. · є %d з %d%s" % [bd["name"], int(bd["cost"][0]), G.type_count(t), G.type_limit(t), where]
 		if reason != "":
 			txt += "\n" + reason
 		choices.append({"text": txt, "disabled": reason != "", "cb": func(): _start_placing(tt)})
-	choices.append({"text": "Скасувати", "cb": func(): pass})
-	show_dialog("Що будуємо?", "Обери будівлю, а тоді місце на землі. Ставок ставлять біля води, поле — на ріллі.", choices)
+	show_dialog("Що будуємо?", "Обери будівлю, а тоді місце на землі.", choices, true)
 
 
 func _start_placing(t: String) -> void:
