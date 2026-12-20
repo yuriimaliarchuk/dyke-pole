@@ -746,7 +746,7 @@ func _refresh_top() -> void:
 	var full := G.full_goods()
 	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.shift_end - G.clock)]
 	var season_line := "[color=%s]%s[/color]   [color=%s]ще %s[/color]" % [_hex(C_GOLD) if G.yield_known() else _hex(C_TEXT), G.season_text(), m, G.fmt_time(G.season_end - G.clock)]
-	season_line += ("   [color=%s]Комора повна ▸[/color]" % _hex(C_BAD)) if not full.is_empty() else ("   [color=%s]Комора ▸[/color]" % m)
+	res_line += ("     [color=%s]Комора повна ▸[/color]" % _hex(C_BAD)) if not full.is_empty() else ("     [color=%s]Комора ▸[/color]" % m)
 	var t := "%s     %s\n%s" % [rank_line, season_line, res_line]
 	if top_bar.text != t:
 		top_bar.text = t
