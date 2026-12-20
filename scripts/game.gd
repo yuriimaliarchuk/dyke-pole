@@ -96,6 +96,7 @@ var TRAITS: Dictionary = {}
 var NAMES: Dictionary = {}
 var PLACES: Dictionary = {}
 var ROUTES: Dictionary = {}
+var MAP: Dictionary = {}
 var RANKS: Array = []
 var EVENTS: Array = []
 var GOALS: Array = []
@@ -157,6 +158,7 @@ func _ready() -> void:
 	NAMES = _load_json("res://data/names.json")
 	PLACES = _load_json("res://data/places.json")
 	ROUTES = _load_json("res://data/routes.json")
+	MAP = _load_json("res://data/map.json")
 	RANKS = _load_json("res://data/ranks.json")
 	EVENTS = _load_json("res://data/events.json")
 	GOALS = _load_json("res://data/goals.json")

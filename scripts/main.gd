@@ -4,6 +4,7 @@ extends Control
 ## Структура перебудовується лише на G.changed; живі числа (таймери, готове добро) оновлює _tick_live().
 
 const KhutirView := preload("res://scripts/khutir_view.gd")
+const MapView := preload("res://scripts/map_view.gd")
 const W := 720.0
 const TOP_H := 172.0
 const VIEW_H := 800.0
@@ -28,6 +29,9 @@ var top_bar: RichTextLabel
 var speed_btn: Button
 var view: KhutirView
 var view_clip: Control
+var map_view: MapView
+var map_clip: Control
+var _map_centered := false
 var panel: PanelContainer
 var panel_box: VBoxContainer
 var build_fab: Button
@@ -210,6 +214,18 @@ func _build() -> void:
 	view_clip.add_child(view)
 	view.building_tapped.connect(func(_id): _queue_refresh())
 	view.cell_tapped.connect(func(_c): _queue_refresh())
+
+	# Мапа Запоріжжя
+	map_clip = Control.new()
+	map_clip.position = Vector2(0, TOP_H)
+	map_clip.size = Vector2(W, H - TOP_H - NAV_H)
+	map_clip.clip_contents = true
+	map_clip.visible = false
+	add_child(map_clip)
+	map_view = MapView.new()
+	map_view.font = serif_bold
+	map_clip.add_child(map_view)
+	map_view.place_tapped.connect(func(_id): _queue_refresh())
 
 	# Нижня контекстна панель
 	var pnl := PanelContainer.new()
@@ -474,7 +490,13 @@ func _refresh() -> void:
 	for t in nav_buttons:
 		nav_buttons[t].add_theme_color_override("font_color", C_GOLD if t == tab else C_MUTED)
 	_clear(panel_box)
-	if view.placing != "":
+	mbox = panel_box
+	view_clip.visible = tab == "khutir"
+	map_clip.visible = tab == "map"
+	panel.visible = tab == "khutir" or tab == "map"
+	if tab == "map":
+		_map_panel()
+	elif view.placing != "":
 		_placement_panel()
 	elif view.selected != "":
 		_building_panel(view.selected)
@@ -483,12 +505,11 @@ func _refresh() -> void:
 	else:
 		_goal_card(panel_box, true)
 	_layout_panel()
-	sheet.visible = tab != "khutir"
+	sheet.visible = tab == "people" or tab == "goals"
 	if sheet.visible:
 		_clear(sheet_box)
 		match tab:
 			"people": _people_sheet()
-			"map": _map_sheet()
 			"goals": _goals_sheet()
 
 
@@ -497,6 +518,9 @@ var _last_focus := ""
 
 
 func _layout_panel() -> void:
+	if tab == "map":
+		_layout_map_panel()
+		return
 	var ph := 250.0
 	if view.selected != "" or view.placing != "":
 		ph = 470.0 if view.selected != "" else 330.0
@@ -517,6 +541,121 @@ func _layout_panel() -> void:
 			view.center_on((Vector2(view.ghost) + Vector2(G.size_of(view.placing)) / 2.0) * G.CELL, visible_h)
 		elif view.sel_cell.x >= 0:
 			view.center_on((Vector2(view.sel_cell) + Vector2(0.5, 0.5)) * G.CELL, visible_h)
+
+
+var _last_map_focus := ""
+
+
+func _layout_map_panel() -> void:
+	var ph := 300.0 if map_view.selected == "" else 440.0
+	panel.position = Vector2(0, H - NAV_H - ph)
+	panel.size = Vector2(W, ph)
+	build_fab.visible = false
+	var visible_h := H - NAV_H - ph - TOP_H
+	# мапа займає лише видиму над панеллю частину, тож будь-яке місце можна підтягнути в поле зору
+	map_clip.size = Vector2(W, visible_h)
+	map_view.clip_size = map_clip.size
+	map_view.pan(Vector2.ZERO)
+	if not _map_centered:
+		_map_centered = true
+		map_view.zoom_at(1.0, Vector2.ZERO)
+		map_view.center_on(map_view.place_pos("khutir"), visible_h, false)
+	var sel := map_view.selected
+	if sel != _last_map_focus:
+		_last_map_focus = sel
+		if sel.begins_with("exp:"):
+			var e = G.expedition_by_id(int(sel.substr(4)))
+			if e != null:
+				map_view.center_on(map_view.expedition_pos(e), visible_h)
+		elif sel != "":
+			map_view.center_on(map_view.place_pos(sel), visible_h)
+
+
+## Панель під мапою: загальне, вибране місце, валка чи заглушка повної мапи.
+func _map_panel() -> void:
+	var sel := map_view.selected
+	if sel == "":
+		panel_box.add_child(_title("Мапа Запоріжжя", 32))
+		var nr = G.next_rank()
+		panel_box.add_child(_rich("Твоє звання: [b]%s[/b]. Вплив %d%s." % [G.rank_name(), G.vplyv,
+			(", до звання «%s» треба %d" % [nr["name"], int(nr["vplyv"])]) if nr != null else ""], 21))
+		panel_box.add_child(_label("Тапни місце чи шлях на мапі. Бліді місця з позначкою «на паузі» — заготовки повної мапи.", 19, C_MUTED))
+		_map_road()
+		panel_box.add_child(_button("Що вже працює, а що на паузі", _show_map_legend))
+		return
+	var close := _button("×", func():
+		map_view.selected = ""
+		_refresh())
+	close.custom_minimum_size = Vector2(60, 50)
+	if sel.begins_with("exp:"):
+		var eid := int(sel.substr(4))
+		var e = G.expedition_by_id(eid)
+		var head := _title("Повернулися" if e == null else (G.ROUTES[e.get("route", "solonyi")]["name"] if e["kind"] == "trade" else G.PLACES["pokhid"]["name"]), 28)
+		head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		panel_box.add_child(_row([head, close]))
+		if e != null:
+			var names: Array[String] = []
+			for pid in e["people"]:
+				var pp = G.person_by_id(int(pid))
+				if pp != null:
+					names.append("ти" if pp["kind"] == "hero" else pp["name"])
+			panel_box.add_child(_label("У дорозі: " + ", ".join(names), 20))
+			if not e["cargo"].is_empty():
+				var parts: Array[String] = []
+				for r in e["cargo"]:
+					parts.append("%s ×%d" % [G.RES[r]["name"].to_lower(), int(e["cargo"][r])])
+				panel_box.add_child(_label("Везуть: " + ", ".join(parts), 20))
+			panel_box.add_child(_live(_label("", 22, C_GOLD), func():
+				var ex = G.expedition_by_id(eid)
+				if ex == null:
+					return "Повернулися."
+				if ex["waiting"]:
+					return "Гонець чекає твого рішення!"
+				return "Повернуться за %s" % G.fmt_time(float(ex["end"]) - G.clock)))
+			for l in e.get("log", []):
+				panel_box.add_child(_label("• " + l, 19, C_MUTED))
+		return
+	if G.MAP["paused"].has(sel):
+		var pz: Dictionary = G.MAP["paused"][sel]
+		var head := _title(pz["name"], 28)
+		head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		panel_box.add_child(_row([head, close]))
+		panel_box.add_child(_rich("[color=%s][b]НА ПАУЗІ[/b][/color] · заготовка повної мапи" % _hex(C_GOLD), 20))
+		panel_box.add_child(_label(pz["desc"], 21))
+		panel_box.add_child(_button("Що вже працює, а що на паузі", _show_map_legend))
+		return
+	var pl: Dictionary = G.MAP["places"][sel]
+	var head := _title(pl["name"], 28)
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_box.add_child(_row([head, close]))
+	match sel:
+		"khutir":
+			panel_box.add_child(_label(pl["desc"], 20, C_MUTED))
+			panel_box.add_child(_button("Перейти на хутір", func(): _set_tab("khutir")))
+			_map_road()
+		"yarmarok":
+			_map_yarmarok()
+		"sich":
+			_map_sich()
+			mbox.add_child(HSeparator.new())
+			_expedition_block("war")
+		"vorozhka":
+			_map_vorozhka()
+		_:
+			if pl.has("desc"):
+				panel_box.add_child(_label(pl["desc"], 20, C_MUTED))
+			if pl.has("route"):
+				_routes_block(pl["route"])
+
+
+func _show_map_legend() -> void:
+	var lines: Array[String] = ["[b]Уже працює[/b]"]
+	for x in G.MAP["live_systems"]:
+		lines.append("• %s — %s" % [x[0], x[1]])
+	lines.append("\n[b][color=#8a5a1f]На паузі[/color][/b] (бліді місця на мапі)")
+	for x in G.MAP["paused_systems"]:
+		lines.append("• %s — %s" % [x[0], x[1]])
+	show_dialog("Мапа: що є, а що буде", "\n".join(lines), [{"text": "Зрозуміло", "cb": func(): pass}], true)
 
 
 func _start_camera() -> void:
@@ -948,19 +1087,18 @@ func _people_sheet() -> void:
 
 # ================= Мапа =================
 
-func _map_sheet() -> void:
-	sheet_box.add_child(_title("Мапа паланки", 36))
-	var nr = G.next_rank()
-	sheet_box.add_child(_rich("Твоє звання: [b]%s[/b]. Вплив %d%s." % [G.rank_name(), G.vplyv,
-		(", до звання «%s» треба %d" % [nr["name"], int(nr["vplyv"])]) if nr != null else ""], 22))
+## Вкладка «Мапа»: панель під мапою показує вибране місце. Блоки пишуть у mbox (= panel_box).
+var mbox: VBoxContainer
 
+
+func _map_road() -> void:
 	# Походи в дорозі
 	if not G.expeditions.is_empty():
-		sheet_box.add_child(HSeparator.new())
-		sheet_box.add_child(_title("У дорозі", 28))
+		mbox.add_child(HSeparator.new())
+		mbox.add_child(_title("У дорозі", 28))
 		for e in G.expeditions:
 			var eid: int = int(e["id"])
-			sheet_box.add_child(_live(_label("", 22), func():
+			mbox.add_child(_live(_label("", 22), func():
 				var ex = G.expedition_by_id(eid)
 				if ex == null:
 					return "Повернулися."
@@ -969,10 +1107,11 @@ func _map_sheet() -> void:
 					return "%s: гонець чекає твого рішення!" % nm
 				return "%s: повернуться за %s" % [nm, G.fmt_time(ex["end"] - G.clock)]))
 
+
+
+func _map_yarmarok() -> void:
 	# Ярмарок
-	sheet_box.add_child(HSeparator.new())
-	sheet_box.add_child(_title(G.PLACES["yarmarok"]["name"], 28))
-	sheet_box.add_child(_label(G.PLACES["yarmarok"]["desc"], 20, C_MUTED))
+	mbox.add_child(_label(G.PLACES["yarmarok"]["desc"], 20, C_MUTED))
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 10)
@@ -992,10 +1131,10 @@ func _map_sheet() -> void:
 			x.custom_minimum_size = Vector2(0, 54)
 		grid.add_child(_live(sb, Callable(), func(): return G.res[rid] < 1.0))
 		grid.add_child(_live(bb, Callable(), func(): return G.talers < G.buy_price(rid) or G.res[rid] >= G.storage()))
-	sheet_box.add_child(grid)
-	sheet_box.add_child(_live(_button("Купити 10 припасів · %d тал." % (G.buy_price("pryp") * 10), func(): G.buy("pryp", 10)), Callable(),
+	mbox.add_child(grid)
+	mbox.add_child(_live(_button("Купити 10 припасів · %d тал." % (G.buy_price("pryp") * 10), func(): G.buy("pryp", 10)), Callable(),
 		func(): return G.talers < G.buy_price("pryp") or G.res["pryp"] >= G.storage()))
-	sheet_box.add_child(_label("Охочі до роботи (наймит бере %d тал. на добу):" % int(G.WAGE_PER_DAY), 22, C_MUTED))
+	mbox.add_child(_label("Охочі до роботи (наймит бере %d тал. на добу):" % int(G.WAGE_PER_DAY), 22, C_MUTED))
 	var cands: Array = G.market["candidates"]
 	for i in cands.size():
 		var c: Dictionary = cands[i]
@@ -1003,53 +1142,50 @@ func _map_sheet() -> void:
 		var tr: Array[String] = []
 		for t in c["traits"]:
 			tr.append("%s (%s)" % [G.trait_name(t, c), G.TRAITS[t]["desc"]])
-		sheet_box.add_child(_rich("[b]%s[/b] · %s\n%s" % [c["name"], G.kind_name("naimyt", c.get("sex", "m")), "; ".join(tr)], 20))
-		sheet_box.add_child(_live(_button("Найняти · %d тал." % G.HIRE_COST, func(): G.hire(ci)), Callable(),
+		mbox.add_child(_rich("[b]%s[/b] · %s\n%s" % [c["name"], G.kind_name("naimyt", c.get("sex", "m")), "; ".join(tr)], 20))
+		mbox.add_child(_live(_button("Найняти · %d тал." % G.HIRE_COST, func(): G.hire(ci)), Callable(),
 			func(): return G.talers < G.HIRE_COST or G.free_housing() <= 0))
 	if G.free_housing() <= 0:
-		sheet_box.add_child(_label("У хаті немає місця. Розбудуй хату.", 20, C_BAD))
-	sheet_box.add_child(_live(_button("Покликати інших · %d червінці" % G.REROLL_COST, func(): G.reroll_market()), Callable(), func(): return G.chervintsi < G.REROLL_COST))
+		mbox.add_child(_label("У хаті немає місця. Розбудуй хату.", 20, C_BAD))
+	mbox.add_child(_live(_button("Покликати інших · %d червінці" % G.REROLL_COST, func(): G.reroll_market()), Callable(), func(): return G.chervintsi < G.REROLL_COST))
 
+
+
+func _map_vorozhka() -> void:
 	# Ворожка
 	var vz: Dictionary = G.PLACES["vorozhka"]
-	sheet_box.add_child(HSeparator.new())
-	sheet_box.add_child(_title(vz["name"], 26))
 	var vdesc := _label(vz["desc"], 20, Color("#d9c189"))
 	vdesc.add_theme_font_override("font", serif)
-	sheet_box.add_child(vdesc)
-	sheet_box.add_child(_label("Не працює, але на початку кожного сезону передбачає врожай. Займає місце в хаті.", 20, C_MUTED))
+	mbox.add_child(vdesc)
+	mbox.add_child(_label("Не працює, але на початку кожного сезону передбачає врожай. Займає місце в хаті.", 20, C_MUTED))
 	if G.has_vorozhka():
-		sheet_box.add_child(_label("Вона вже живе на твоєму хуторі.", 20, C_MUTED))
+		mbox.add_child(_label("Вона вже живе на твоєму хуторі.", 20, C_MUTED))
 	else:
-		sheet_box.add_child(_live(_button("Прийняти ворожку · %d червінців" % int(vz["cost"]), func(): G.buy_vorozhka()), Callable(),
+		mbox.add_child(_live(_button("Прийняти ворожку · %d червінців" % int(vz["cost"]), func(): G.buy_vorozhka()), Callable(),
 			func(): return G.chervintsi < int(vz["cost"]) or G.free_housing() <= 0))
 
+
+
+func _map_sich() -> void:
 	# Січ
-	sheet_box.add_child(HSeparator.new())
-	sheet_box.add_child(_title(G.PLACES["sich"]["name"], 28))
-	sheet_box.add_child(_label(G.PLACES["sich"]["desc"], 20, C_MUTED))
+	mbox.add_child(_label(G.PLACES["sich"]["desc"], 20, C_MUTED))
 	for what in G.DONATE:
 		var w: String = what
 		var amount: int = G.DONATE[w][0]
 		var gain: int = G.DONATE[w][1]
 		var label := ("%d талерів" % amount) if w == "talers" else ("%d %s" % [amount, G.RES[w]["name"].to_lower()])
-		sheet_box.add_child(_live(_button("Внести %s → вплив +%d" % [label, gain], func(): G.donate(w)), Callable(),
+		mbox.add_child(_live(_button("Внести %s → вплив +%d" % [label, gain], func(): G.donate(w)), Callable(),
 			func(): return (G.talers < amount) if w == "talers" else (G.res[w] < amount)))
-	sheet_box.add_child(_live(_button("Покликати козака на хутір · %d тал." % G.KOZAK_COST, func(): G.call_kozak()), Callable(),
+	mbox.add_child(_live(_button("Покликати козака на хутір · %d тал." % G.KOZAK_COST, func(): G.call_kozak()), Callable(),
 		func(): return G.talers < G.KOZAK_COST or G.free_housing() <= 0 or G.rank_index() < 1))
 	if G.rank_index() < 1:
-		sheet_box.add_child(_label("Козаки йдуть лише до господарів (вплив 30).", 20, C_MUTED))
-
-	# Чумацькі шляхи
-	sheet_box.add_child(HSeparator.new())
-	_routes_block()
-	sheet_box.add_child(HSeparator.new())
-	_expedition_block("war")
+		mbox.add_child(_label("Козаки йдуть лише до господарів (вплив 30).", 20, C_MUTED))
 
 
-func _routes_block() -> void:
-	sheet_box.add_child(_title("Чумацькі шляхи", 30))
-	sheet_box.add_child(_label("Валка везе добро далеко, де за нього дають більше, і вертається із сіллю. Беруть людей без роботи чи з додаткових місць і припаси в дорогу. На митницях вирішуєш ти: платити, дати хабар чи йти манівцями.", 20, C_MUTED))
+
+func _routes_block(only: String = "") -> void:
+	mbox.add_child(_title("Чумацькі шляхи", 30))
+	mbox.add_child(_label("Валка везе добро далеко, де за нього дають більше, і вертається із сіллю. Беруть людей без роботи чи з додаткових місць і припаси в дорогу. На митницях вирішуєш ти: платити, дати хабар чи йти манівцями.", 20, C_MUTED))
 	var n_lbl := _live(_label("", 24, C_TEXT, false), func(): return "У валці людей: %d" % trade_n)
 	var minus := _button("−", func():
 		trade_n = maxi(1, trade_n - 1)
@@ -1059,11 +1195,13 @@ func _routes_block() -> void:
 		_tick_live())
 	minus.custom_minimum_size = Vector2(70, 60)
 	plus.custom_minimum_size = Vector2(70, 60)
-	sheet_box.add_child(_row([minus, n_lbl, plus]))
-	sheet_box.add_child(_live(_rich("", 21), func():
+	mbox.add_child(_row([minus, n_lbl, plus]))
+	mbox.add_child(_live(_rich("", 21), func():
 		var can := G.free_people().filter(func(p): return G.can_go(p)).size()
 		return "Можуть піти: [b]%d[/b] · припасів є [b]%d[/b] · солі в коморі %d" % [can, int(G.res["pryp"]), int(G.res["salt"])]))
 	for rk in G.ROUTES:
+		if only != "" and rk != only:
+			continue
 		var route: String = rk
 		var rt: Dictionary = G.ROUTES[rk]
 		var box := VBoxContainer.new()
@@ -1090,13 +1228,13 @@ func _routes_block() -> void:
 		box.add_child(_live(_label("", 19, C_BAD), func():
 			var r := G.expedition_reason("trade", trade_n, route)
 			return "" if r == G.route_reason(route) else r))
-		sheet_box.add_child(box)
+		mbox.add_child(box)
 
 
 func _expedition_block(kind: String) -> void:
 	var pl: Dictionary = G.PLACES["pokhid"]
-	sheet_box.add_child(_title(pl["name"], 28))
-	sheet_box.add_child(_label(pl["desc"], 20, C_MUTED))
+	mbox.add_child(_title(pl["name"], 28))
+	mbox.add_child(_label(pl["desc"], 20, C_MUTED))
 	var n_lbl := _live(_label("", 24, C_TEXT, false), func(): return "Людей: %d" % (trade_n if kind == "trade" else war_n))
 	var minus := _button("−", func():
 		if kind == "trade": trade_n = maxi(1, trade_n - 1)
@@ -1108,8 +1246,8 @@ func _expedition_block(kind: String) -> void:
 		_tick_live())
 	minus.custom_minimum_size = Vector2(70, 60)
 	plus.custom_minimum_size = Vector2(70, 60)
-	sheet_box.add_child(_row([minus, n_lbl, plus]))
-	sheet_box.add_child(_live(_rich("", 21), func():
+	mbox.add_child(_row([minus, n_lbl, plus]))
+	mbox.add_child(_live(_rich("", 21), func():
 		var n := trade_n if kind == "trade" else war_n
 		var can := G.free_people().filter(func(p): return G.can_go_kind(p, kind)).size()
 		var need := G.supplies_need(kind, n)
@@ -1117,7 +1255,7 @@ func _expedition_block(kind: String) -> void:
 		return "Можуть піти (без роботи чи з додаткових місць): [b]%d[/b]\nПрипаси в дорогу: [b]%d[/b], є [color=%s]%d[/color] (заготівля або ярмарок)" % [
 			can, need, _hex(C_GOOD) if have >= need else _hex(C_BAD), have]))
 	if kind == "trade":
-		sheet_box.add_child(_live(_rich("", 21), func():
+		mbox.add_child(_live(_rich("", 21), func():
 			var cargo := G.trade_cargo(trade_n)
 			if cargo.is_empty():
 				return "Везти нічого: потрібні мед або вовна."
@@ -1127,13 +1265,13 @@ func _expedition_block(kind: String) -> void:
 			return "Візьмуть: %s (по %d на людину)\nУ Криму дадуть близько [b]%d тал.[/b] (на ярмарку ~%d)" % [
 				", ".join(parts), int(pl["carry"]), G.trade_value(cargo), _local_value(cargo)]))
 	else:
-		sheet_box.add_child(_live(_rich("", 21), func():
+		mbox.add_child(_live(_rich("", 21), func():
 			return "Порох: потрібно [b]%d[/b], є %d. Здобич близько [b]%d тал.[/b] і вплив +%d.\nБез бувалого в загоні гинуть частіше." % [
 				war_n * int(pl["powder_per"]), int(G.res["powder"]), G.WAR_TALERS_PER * war_n, G.WAR_VPLYV_PER * war_n]))
-	sheet_box.add_child(_live(_button("", func(): G.start_expedition(kind, trade_n if kind == "trade" else war_n)),
+	mbox.add_child(_live(_button("", func(): G.start_expedition(kind, trade_n if kind == "trade" else war_n)),
 		func(): return "Вирушати · %d год" % int(pl["hours"]),
 		func(): return G.expedition_reason(kind, trade_n if kind == "trade" else war_n) != ""))
-	sheet_box.add_child(_live(_label("", 20, C_BAD), func(): return G.expedition_reason(kind, trade_n if kind == "trade" else war_n)))
+	mbox.add_child(_live(_label("", 20, C_BAD), func(): return G.expedition_reason(kind, trade_n if kind == "trade" else war_n)))
 
 
 func _open_wedding(pid: int) -> void:

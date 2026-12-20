@@ -416,5 +416,23 @@ func _ready() -> void:
 	_check(G.chervintsi == 20 - fc and G.buildings[S("stavok")]["ready"] >= G.ready_cap(S("stavok")) - 0.01, "ставок наповнено одразу")
 	_check(G.fill_reason(S("stavok")) == "Уже повно, збирай", "повний ставок не наповнюють")
 	_check(G.fill_reason(S("kukhnia")) != "", "кухню не наповнюють")
+	# мапа: дані узгоджені з шляхами
+	var ok_map := true
+	for rk in G.ROUTES:
+		if not G.MAP["routes"].has(rk): ok_map = false
+		for cn in G.ROUTES[rk]["customs"]:
+			if not G.MAP["customs"].has(cn): ok_map = false
+	_check(ok_map and G.MAP["routes"].has("war"), "кожен шлях має лінію на мапі, кожна митниця — місце")
+	var ok_pl := true
+	for id in G.MAP["places"]:
+		var pl: Dictionary = G.MAP["places"][id]
+		if pl.has("route") and not G.ROUTES.has(pl["route"]): ok_pl = false
+	_check(ok_pl and G.MAP["paused"].size() >= 10, "місця на мапі ведуть на справжні шляхи; заглушок: %d" % G.MAP["paused"].size())
+	var mv = load("res://scripts/map_view.gd").new()
+	mv.data = G.MAP
+	var e_fake := {"kind": "trade", "route": "solonyi", "start": G.clock - 100.0, "end": G.clock + 100.0}
+	var mid: Vector2 = mv.expedition_pos(e_fake)
+	_check(mid.distance_to(mv.P(G.MAP["routes"]["solonyi"][-1])) < 1.0, "валка на півдорозі часу стоїть у кінці шляху")
+	mv.free()
 	G.reset_save()
 	get_tree().quit()
