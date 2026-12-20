@@ -38,7 +38,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	size = land_size()
 	_ground = load("res://assets/khutir/ground.png")
-	for k in ["hata", "komora", "stavok", "pole", "pasika", "koshara", "kuznia", "varta", "kukhnia", "zahotivlia", "ruin", "empty"]:
+	for k in ["hata", "komora", "stavok", "pole", "pasika", "koshara", "kuznia", "varta", "kukhnia", "zahotivlia", "lisopylka", "ruin", "empty"]:
 		_icons[k] = load("res://assets/khutir/b_%s.png" % k)
 	if font == null:
 		font = get_theme_default_font()

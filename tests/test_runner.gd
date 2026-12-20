@@ -8,6 +8,7 @@ func S(t: String) -> String:
 
 ## Почати будувати: відбудувати руїну або поставити нову на першому вільному місці.
 func _build(t: String) -> void:
+	G.res["wood"] = maxf(G.res["wood"], 300.0)
 	var b := G.first_of(t)
 	if b != "" and G.buildings[b]["level"] == 0:
 		G.start_build(b)
@@ -46,6 +47,11 @@ func _ready() -> void:
 	_check(G.goal_done(), "завдання «30 риби» виконано: %s" % str(G.goal_progress(G.current_goal())))
 	G.claim_goal()
 	G.talers += 200
+	_build("lisopylka")
+	_check(S("lisopylka") != "" and G.forest_mult(S("lisopylka")) > 0.0, "лісопилка біля лісу: ×%.2f" % G.forest_mult(S("lisopylka")))
+	G.advance(11 * 60)
+	_check(G.goal_done(), "завдання «лісопилка» виконано")
+	G.claim_goal()
 	_build("pole")
 	G.advance(15 * 60)
 	G.claim_goal()
@@ -251,7 +257,7 @@ func _ready() -> void:
 	_check(G.place_reason("pole", Vector2i(11, 3)) == "", "поле на ріллі можна")
 	_check(G.place_reason("hata", Vector2i(11, 3)) != "", "хату на ріллі не можна: %s" % G.place_reason("hata", Vector2i(11, 3)))
 	_check(G.place_reason("hata", Vector2i(7, 8)) == "Місце зайняте", "на зайняте місце не можна")
-	G.talers = 2000
+	G.talers = 2000; G.res["wood"] = 500
 	_check(G.new_build_reason("pasika") != "", "пасіка ще закрита: %s" % G.new_build_reason("pasika"))
 	var h2 := G.place_building("hata", Vector2i(3, 3))
 	_check(h2 == "", "другу хату молодому козаку не можна: %s" % G.new_build_reason("hata"))
@@ -370,5 +376,33 @@ func _ready() -> void:
 	for i in 40:
 		if G.make_person("naimyt")["sex"] == "f": fem += 1
 	_check(fem > 5 and fem < 30, "на ярмарку наймаються й жінки (%d з 40)" % fem)
+	# дерево
+	G.reset_save(); G.popups.clear()
+	_check(G.res["wood"] == 30.0, "на старті 30 дерева")
+	G.talers = 999; G.res["wood"] = 5
+	_check(G.build_block_reason(S("stavok")).begins_with("Бракує дерева"), "без дерева не будують: %s" % G.build_block_reason(S("stavok")))
+	_check(G.new_build_reason("lisopylka") == "", "лісопилка не потребує дерева")
+	var lis_cell := Vector2i(-1, -1)
+	var far_cell := Vector2i(-1, -1)
+	for y in G.GRID.y:
+		for x in G.GRID.x:
+			var c := Vector2i(x, y)
+			if G.place_reason("lisopylka", c) == "" and lis_cell.x < 0: lis_cell = c
+			if G.place_reason("lisopylka", c) == "Лісопилку треба ставити біля лісу" and far_cell.x < 0: far_cell = c
+	_check(lis_cell.x >= 0 and far_cell.x >= 0, "лісопилку ставлять лише біля лісу")
+	var lp := G.place_building("lisopylka", lis_cell)
+	G.advance(11 * 60)
+	G.assign(int(G.people[2]["id"]), lp)
+	var w0: float = G.res["wood"]
+	G.advance(3600 * 3)
+	G.collect(lp)
+	_check(G.res["wood"] > w0, "лісопилка дає дерево: %.0f -> %.0f" % [w0, G.res["wood"]])
+	G.chervintsi = 50
+	var gc := Vector2i(-1, -1)
+	for y in range(3, G.GRID.y):
+		for x in range(3, G.GRID.x):
+			var c := Vector2i(x, y)
+			if gc.x < 0 and G.terrain_at(c) == "." and G.occupied_by(c) == "": gc = c
+	_check(G.terraform(gc, "t") and G.terrain_at(gc) == "t", "характерник виростив ліс")
 	G.reset_save()
 	get_tree().quit()

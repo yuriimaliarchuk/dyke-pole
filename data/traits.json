@@ -3,6 +3,7 @@
   "khliborob": {"name": "Хлібороб", "desc": "+50% у полі", "work": {"pole": 1.5}, "name_f": "Хліборобка"},
   "pasichnyk": {"name": "Пасічник", "desc": "+60% на пасіці", "work": {"pasika": 1.6}, "name_f": "Пасічниця"},
   "chaban": {"name": "Чабан", "desc": "+50% у кошарі", "work": {"koshara": 1.5}, "name_f": "Чабанка"},
+  "lisorub":     {"name": "Лісоруб", "desc": "+60% на лісопилці", "work": {"lisopylka": 1.6}},
   "koval": {"name": "Коваль", "desc": "+60% у кузні", "work": {"kuznia": 1.6}},
   "voiak": {"name": "Вояк", "desc": "Подвійна оборона на варті, сильніший у поході", "defense": 2.0, "war": 1.5},
   "pratsovytyi": {"name": "Працьовитий", "desc": "+20% на будь-якій роботі", "work": {"all": 1.2}, "name_f": "Працьовита"},

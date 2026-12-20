@@ -5,7 +5,7 @@ extends Control
 
 const KhutirView := preload("res://scripts/khutir_view.gd")
 const W := 720.0
-const TOP_H := 150.0
+const TOP_H := 172.0
 const VIEW_H := 800.0
 const NAV_H := 104.0
 const H := 1280.0
@@ -544,12 +544,17 @@ func _refresh_top() -> void:
 		m, G.talers, m, G.chervintsi, m, G.people.size(), G.housing(), m, lad_col, int(G.lad), "↓" if falling else "", m, kh_col, _num(G.res["kharch"])]
 	var r: Dictionary = G.res
 	var store := G.storage()
-	var goods := "[color=%s]Риба[/color] %s  [color=%s]Зерно[/color] %s  [color=%s]Мед[/color] %s  [color=%s]Вовна[/color] %s  [color=%s]Порох[/color] %s  [color=%s]Припаси[/color] %s  [color=%s]/%d[/color]" % [
-		m, _num(r["fish"]), m, _num(r["grain"]), m, _num(r["honey"]), m, _num(r["wool"]), m, _num(r["powder"]), m, _num(r["pryp"]), m, store]
-	if r["salt"] >= 1.0:
-		goods = goods.replace("  [color=%s]Припаси" % m, "  [color=%s]Сіль[/color] %s  [color=%s]Припаси" % [m, _num(r["salt"]), m])
+	var gparts: Array[String] = []
+	for rk in ["wood", "fish", "grain", "honey", "wool", "powder", "salt", "pryp"]:
+		if rk in ["honey", "wool", "powder", "salt"] and r[rk] < 1.0:
+			continue
+		gparts.append("[color=%s]%s[/color] %s" % [m, G.RES[rk]["name"], _num(r[rk])])
+	var goods := "  ".join(gparts)
+	if gparts.size() > 5:
+		goods = "  ".join(gparts.slice(0, 4)) + "\n" + "  ".join(gparts.slice(4))
 	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.shift_end - G.clock)]
 	var season_line := "[color=%s]%s[/color]   [color=%s]ще %s[/color]" % [_hex(C_GOLD) if G.yield_known() else _hex(C_TEXT), G.season_text(), m, G.fmt_time(G.season_end - G.clock)]
+	season_line += "   [color=%s]Комора на[/color] %d" % [m, store]
 	var t := "%s\n%s\n%s\n[font_size=18]%s[/font_size]" % [rank_line, season_line, res_line, goods.replace("  ", " ")]
 	if top_bar.text != t:
 		top_bar.text = t
@@ -606,6 +611,11 @@ func _building_panel(id: String) -> void:
 	if ty == "varta":
 		panel_box.add_child(_live(_label("", 22), func(): return "Оборона хутора: %d (варта + порох до 10)" % int(G.defense())))
 
+	if ty == "lisopylka":
+		panel_box.add_child(_live(_label("", 20), func():
+			var cl: Array = G.buildings[id]["cell"]
+			var n := G.forest_around(Vector2i(int(cl[0]), int(cl[1])), G.size_of(ty))
+			return "Ліс поруч: %d клітинок, швидкість ×%.2f (повна від %d). Корчування поруч зменшить швидкість." % [n, G.forest_mult(id), G.FOREST_FULL]))
 	if ty == "kukhnia":
 		panel_box.add_child(_live(_rich("", 20), func():
 			var f := G.kitchen_flow()
@@ -714,7 +724,7 @@ func _build_button(id: String, verb: String) -> void:
 	var cost := G.build_cost(id)
 	var t := G.fmt_time(G.build_time(id))
 	panel_box.add_child(_live(_button("", func(): G.start_build(id)),
-		func(): return "%s · %d тал. · %s" % [verb, cost, t],
+		func(): return "%s · %d тал.%s · %s" % [verb, cost, (" · %d дерева" % G.build_wood(id)) if G.build_wood(id) > 0 else "", t],
 		func(): return G.build_block_reason(id) != ""))
 	panel_box.add_child(_live(_label("", 20, C_BAD), func(): return G.build_block_reason(id)))
 
@@ -1253,8 +1263,10 @@ func _open_build_menu() -> void:
 		var where := ""
 		match bd.get("terrain", ""):
 			"near_water": where = " · біля води"
+			"near_forest": where = " · біля лісу"
 			"plough": where = " · на ріллі"
-		var txt := "%s · %d тал. · є %d з %d%s" % [bd["name"], int(bd["cost"][0]), G.type_count(t), G.type_limit(t), where]
+		var wtxt := (" · %d дерева" % G.new_wood(t)) if G.new_wood(t) > 0 else ""
+		var txt := "%s · %d тал.%s · є %d з %d%s" % [bd["name"], int(bd["cost"][0]), wtxt, G.type_count(t), G.type_limit(t), where]
 		if reason != "":
 			txt += "\n" + reason
 		choices.append({"text": txt, "disabled": reason != "", "cb": func(): _start_placing(tt)})
@@ -1343,13 +1355,19 @@ func _placement_panel() -> void:
 	panel_box.add_child(_title("Де поставити: %s" % bd["name"], 28))
 	panel_box.add_child(_label("Тягни землю, щоб роздивитися, і тапни, куди поставити. Зелене — можна, червоне — ні.", 20, C_MUTED))
 	panel_box.add_child(_live(_label("", 21, C_BAD), func(): return G.place_reason(t, view.ghost) if view.ghost.x >= 0 else "Обери місце"))
+	if bd.get("terrain", "") == "near_forest":
+		panel_box.add_child(_live(_label("", 20, C_MUTED), func():
+			if view.ghost.x < 0:
+				return ""
+			var n := G.forest_around(view.ghost, G.size_of(t))
+			return "Лісу поруч: %d клітинок → швидкість ×%.2f" % [n, 0.0 if n == 0 else 0.4 + 0.6 * minf(1.0, float(n) / G.FOREST_FULL)]))
 	var ok_btn := _live(_button("", func():
 		var id := G.place_building(t, view.ghost)
 		if id != "":
 			view.placing = ""
 			view.selected = id
 			_refresh()),
-		func(): return "Поставити тут · %d тал. · %s" % [int(bd["cost"][0]), G.fmt_time(float(bd["time_min"][0]) * 60.0)],
+		func(): return "Поставити тут · %d тал.%s · %s" % [int(bd["cost"][0]), (" · %d дерева" % G.new_wood(t)) if G.new_wood(t) > 0 else "", G.fmt_time(float(bd["time_min"][0]) * 60.0)],
 		func(): return view.ghost.x < 0 or G.place_reason(t, view.ghost) != "" or G.new_build_reason(t) != "")
 	panel_box.add_child(ok_btn)
 	panel_box.add_child(_button("Скасувати", func():

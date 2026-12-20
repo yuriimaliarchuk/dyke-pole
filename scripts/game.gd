@@ -11,7 +11,7 @@ signal popup_ready          # з'явилась подія чи підсумок
 # --- Баланс ---
 const START_TALERS := 60
 const START_CHERVINTSI := 20
-const START_RES := {"fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "salt": 0, "kharch": 24, "pryp": 0}
+const START_RES := {"wood": 30, "fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "salt": 0, "kharch": 24, "pryp": 0}
 const DUTY := 0.15                  # мито на митниці: частка товару
 const BRIBE_SHARE := 0.06           # хабар: частка вартості товару, талерами одразу
 const BRIBE_CAUGHT := 0.3
@@ -47,8 +47,11 @@ const CLEAR_COST := 40              # корчувати ліс своїми с�
 const CLEAR_H := 24.0
 const CLEAR_MAX := 2                # скільки ділянок корчують одночасно
 const TERRAIN_NAMES := {".": "трава", "w": "вода", "p": "рілля", "t": "ліс"}
-const TERRAFORM := {"t": ["."], ".": ["p", "w"], "p": [".", "w"], "w": ["."]}
-const TERRAFORM_VERB := {".": "Розчистити під траву", "p": "Розорати на ріллю", "w": "Викопати ставок"}       # кухня тримає харчу на стільки годин наперед, не більше
+const TERRAFORM := {"t": ["."], ".": ["p", "w", "t"], "p": [".", "w"], "w": ["."]}
+const TERRAFORM_VERB := {".": "Розчистити під траву", "p": "Розорати на ріллю", "w": "Викопати ставок", "t": "Виростити ліс"}
+const CLEAR_WOOD := 15              # корчування дає дерево
+const KHAR_CLEAR_WOOD := 10
+const FOREST_FULL := 6              # стільки клітинок лісу навколо лісопилки — повна швидкість       # кухня тримає харчу на стільки годин наперед, не більше
 const ZAHOT_MODES := {"off": "Не сушити", "taranya": "Тараня (з риби)", "sukhari": "Сухарі (із зерна)", "both": "Тараня й сухарі"}
 const RAW_EAT_LAD_H := 1.0          # якщо харчу нема, їдять сировину сухом'ятку: лад падає, але повільно
 const LEVEL_MULT := [1.0, 1.3, 1.7]
@@ -565,7 +568,7 @@ func female_surname(last: String) -> String:
 
 
 func _random_traits(kind: String, sex: String = "m") -> Array:
-	var good := ["ribalka", "khliborob", "pasichnyk", "chaban", "koval", "pratsovytyi", "spivak", "buvalyi"]
+	var good := ["ribalka", "khliborob", "pasichnyk", "chaban", "koval", "lisorub", "pratsovytyi", "spivak", "buvalyi"]
 	var bad := ["lidachyi", "pyiak"]
 	if sex == "f":
 		good = ["ribalka", "khliborob", "pasichnyk", "pratsovytyi", "spivak", "buvalyi", "hospodynia", "pryalia", "znakharka", "zillia", "hospodynia", "pryalia"]
@@ -1033,7 +1036,8 @@ func building_rate(b: String) -> float:
 	var r := 0.0
 	for p in workers(b):
 		r += base * work_mult(p, b)
-	return r * LEVEL_MULT[bd["level"] - 1] * lad_mult() * season_mult(b) * diet_mult()
+	var fm := forest_mult(b) if B(b).get("terrain", "") == "near_forest" else 1.0
+	return r * LEVEL_MULT[bd["level"] - 1] * lad_mult() * season_mult(b) * diet_mult() * fm
 
 
 func ready_cap(b: String) -> float:
@@ -1081,6 +1085,17 @@ func build_cost(b: String) -> int:
 	return int(B(b)["cost"][lvl])
 
 
+func build_wood(b: String) -> int:
+	var lvl: int = buildings[b]["level"]
+	if lvl >= 3 or not B(b).has("wood"):
+		return 0
+	return int(B(b)["wood"][lvl])
+
+
+func new_wood(t: String) -> int:
+	return int(BUILD[t]["wood"][0]) if BUILD[t].has("wood") else 0
+
+
 func build_time(b: String) -> float:
 	var lvl: int = buildings[b]["level"]
 	return float(B(b)["time_min"][mini(lvl, 2)]) * 60.0
@@ -1096,6 +1111,8 @@ func build_block_reason(b: String) -> String:
 		return "Потрібне звання: %s" % RANKS[type_rank(T(b))]["name"]
 	if talers < build_cost(b):
 		return "Бракує талерів"
+	if res["wood"] < build_wood(b):
+		return "Бракує дерева: треба %d, є %d" % [build_wood(b), int(res["wood"])]
 	return ""
 
 
@@ -1104,6 +1121,7 @@ func start_build(b: String) -> void:
 		return
 	var bd: Dictionary = buildings[b]
 	talers -= build_cost(b)
+	res["wood"] -= build_wood(b)
 	bd["build_to"] = bd["level"] + 1
 	bd["build_until"] = clock + build_time(b)
 	log_msg("Почали будувати: %s." % B(b)["name"])
@@ -2146,10 +2164,13 @@ func terraform(c: Vector2i, to: String) -> bool:
 	khar_used += 1
 	var from := terrain_at(c)
 	terrain_mods["%d,%d" % [c.x, c.y]] = to
+	if from == "t":
+		res["wood"] += minf(float(KHAR_CLEAR_WOOD), maxf(0.0, storage() - res["wood"]))
 	var lines := {
 		".": "Зранку на місці лісу — рівна трава, навіть пнів нема. Хто корчував, ніхто не бачив.",
 		"p": "Земля за ніч переорана, скиби ще парують. Волів у характерника нема.",
 		"w": "Вранці там стоїть вода, чиста й холодна. Звідки взялася — характерник не каже.",
+		"t": "Де вчора була трава, зранку шумлять дуби. Старі, наче століття тут росли.",
 	}
 	if from == "w":
 		lines["."] = "Вода пішла в землю, лишилася тверда трава. Риба кудись поділася."
@@ -2189,8 +2210,32 @@ func _tick_clearing() -> void:
 		if clock >= float(cl["until"]):
 			clearing.erase(cl)
 			terrain_mods["%d,%d" % [int(cl["cell"][0]), int(cl["cell"][1])]] = "."
-			log_msg("Ліс розкорчували: є нова ділянка під забудову.")
+			var got := minf(float(CLEAR_WOOD), maxf(0.0, storage() - res["wood"]))
+			res["wood"] += got
+			log_msg("Ліс розкорчували: є нова ділянка під забудову і %d дерева." % int(got))
 			changed.emit()
+
+
+## Скільки клітинок лісу в кільці навколо прямокутника (краї землі не рахуються).
+func forest_around(cell: Vector2i, sz: Vector2i) -> int:
+	var n := 0
+	for dy in range(-1, sz.y + 1):
+		for dx in range(-1, sz.x + 1):
+			if dx >= 0 and dx < sz.x and dy >= 0 and dy < sz.y:
+				continue
+			var c := cell + Vector2i(dx, dy)
+			if in_grid(c) and terrain_at(c) == "t":
+				n += 1
+	return n
+
+
+## Множник лісопилки від лісу навколо: 0.4 при одній клітинці, 1.0 від FOREST_FULL.
+func forest_mult(b: String) -> float:
+	var cl: Array = buildings[b]["cell"]
+	var n := forest_around(Vector2i(int(cl[0]), int(cl[1])), size_of(T(b)))
+	if n <= 0:
+		return 0.0
+	return 0.4 + 0.6 * minf(1.0, float(n) / float(FOREST_FULL))
 
 
 func occupied_by(c: Vector2i, ignore: String = "") -> String:
@@ -2223,6 +2268,9 @@ func place_reason(t: String, cell: Vector2i) -> String:
 				return "Поле можна засіяти лише на ріллі"
 			if need != "plough" and ter == "p" :
 				return "Рілля лише під поле"
+	if need == "near_forest":
+		if forest_around(cell, sz) == 0:
+			return "Лісопилку треба ставити біля лісу"
 	if need == "near_water":
 		for dy in range(-1, sz.y + 1):
 			for dx in range(-1, sz.x + 1):
@@ -2246,6 +2294,8 @@ func new_build_reason(t: String) -> String:
 		return "Ліміт: %d з %d%s" % [type_count(t), type_limit(t), nxt]
 	if talers < int(BUILD[t]["cost"][0]):
 		return "Бракує талерів"
+	if res["wood"] < new_wood(t):
+		return "Бракує дерева: треба %d, є %d" % [new_wood(t), int(res["wood"])]
 	return ""
 
 
@@ -2253,6 +2303,7 @@ func place_building(t: String, cell: Vector2i) -> String:
 	if new_build_reason(t) != "" or place_reason(t, cell) != "":
 		return ""
 	talers -= int(BUILD[t]["cost"][0])
+	res["wood"] -= new_wood(t)
 	var id := _new_building(t, [cell.x, cell.y], 0)
 	buildings[id]["build_to"] = 1
 	buildings[id]["build_until"] = clock + float(BUILD[t]["time_min"][0]) * 60.0

@@ -1,4 +1,10 @@
 {
+  "wood": {
+    "name": "Дерево",
+    "sell": 1.5,
+    "buy": 4,
+    "crimea": 0
+  },
   "fish": {
     "name": "Риба",
     "sell": 1,
