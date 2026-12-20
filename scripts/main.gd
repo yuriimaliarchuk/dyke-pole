@@ -604,6 +604,13 @@ func _building_panel(id: String) -> void:
 			return "Виробляє [b]%.1f %s/год[/b]   ·   готово %d з %d" % [G.building_rate(id), rname, int(G.buildings[id]["ready"]), int(G.ready_cap(id))]))
 		panel_box.add_child(_live(_button("Зібрати", func(): view.collect_fx(id, G.collect(id))),
 			func(): return "Зібрати", func(): return G.buildings[id]["ready"] < 1.0))
+		panel_box.add_child(_live(_button("", func(): G.fill_now(id)),
+			func():
+				var c := G.fill_cost(id)
+				if c <= 0:
+					return "Наповнити одразу"
+				return "Наповнити одразу (+%d) · %d червінців" % [int(G.ready_cap(id) - G.buildings[id]["ready"]), c],
+			func(): return G.fill_reason(id) != ""))
 	if ty == "hata":
 		panel_box.add_child(_label("Ця хата: %d місць. Усього на хуторі: %d людей з %d" % [int(b["housing"][bd["level"] - 1]), G.people.size(), G.housing()], 22))
 	if ty == "komora":

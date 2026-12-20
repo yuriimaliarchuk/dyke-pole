@@ -404,5 +404,17 @@ func _ready() -> void:
 			var c := Vector2i(x, y)
 			if gc.x < 0 and G.terrain_at(c) == "." and G.occupied_by(c) == "": gc = c
 	_check(G.terraform(gc, "t") and G.terrain_at(gc) == "t", "характерник виростив ліс")
+	# наповнити одразу за червінці
+	G.reset_save(); G.popups.clear()
+	_build("stavok"); G.advance(3 * 60)
+	G.assign(int(G.people[1]["id"]), S("stavok"))
+	G.collect(S("stavok"))
+	G.chervintsi = 20
+	var fc := G.fill_cost(S("stavok"))
+	_check(fc >= 1 and fc <= 8, "наповнити порожній ставок: %d червінців" % fc)
+	G.fill_now(S("stavok"))
+	_check(G.chervintsi == 20 - fc and G.buildings[S("stavok")]["ready"] >= G.ready_cap(S("stavok")) - 0.01, "ставок наповнено одразу")
+	_check(G.fill_reason(S("stavok")) == "Уже повно, збирай", "повний ставок не наповнюють")
+	_check(G.fill_reason(S("kukhnia")) != "", "кухню не наповнюють")
 	G.reset_save()
 	get_tree().quit()

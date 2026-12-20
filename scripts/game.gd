@@ -67,6 +67,7 @@ const HIRE_COST := 20
 const KOZAK_COST := 60
 const MARKET_REFRESH_H := 6.0
 const SKIP_MIN_PER_CHERVINETS := 10.0
+const FILL_CHERV_PER_H := 2.0       # наповнити будівлю одразу: червінці за годину виробництва
 const FEAST_COST_TALERS := 30
 const FEAST_COST_HONEY := 10
 const FEAST_LAD := 20.0
@@ -1126,6 +1127,42 @@ func start_build(b: String) -> void:
 	bd["build_until"] = clock + build_time(b)
 	log_msg("Почали будувати: %s." % B(b)["name"])
 	sfx.emit("build")
+	changed.emit()
+
+
+# ================= Наповнити одразу (за червінці) =================
+
+func fill_cost(b: String) -> int:
+	var rate := building_rate(b)
+	if rate <= 0.0:
+		return -1
+	var missing: float = ready_cap(b) - float(buildings[b]["ready"])
+	if missing < 1.0:
+		return 0
+	return maxi(1, int(ceil(missing / rate * FILL_CHERV_PER_H)))
+
+
+func fill_reason(b: String) -> String:
+	var bd: Dictionary = buildings[b]
+	if bd["level"] <= 0 or not B(b).has("produces"):
+		return "Ця будівля нічого не виробляє"
+	if bd["build_until"] > 0.0:
+		return "Будується"
+	if building_rate(b) <= 0.0:
+		return "Нікому працювати: постав людей"
+	if fill_cost(b) == 0:
+		return "Уже повно, збирай"
+	if chervintsi < fill_cost(b):
+		return "Треба %d червінців" % fill_cost(b)
+	return ""
+
+
+func fill_now(b: String) -> void:
+	if fill_reason(b) != "":
+		return
+	chervintsi -= fill_cost(b)
+	buildings[b]["ready"] = ready_cap(b)
+	sfx.emit("coin")
 	changed.emit()
 
 
