@@ -71,9 +71,11 @@ func _ready() -> void:
 		for p in G.popups:
 			if p["type"] == "event":
 				print("     подія в дорозі: ", p["event"], " -> ", G.resolve(p["event"], 0, int(p.get("exp", -1))).left(60))
-		G.popups = G.popups.filter(func(p): return p["type"] != "event")
+			if p["type"] == "customs":
+				print("     митниця: ", G.resolve_customs(int(p["exp"]), int(p["idx"]), "pay").left(60))
+		G.popups = G.popups.filter(func(p): return p["type"] != "event" and p["type"] != "customs")
 		guard += 1
-	_check(G.stats["expeditions"]["trade"] == 1, "валок повернувся, талери=%d" % G.talers)
+	_check(G.stats["expeditions"]["trade"] == 1 and G.res["salt"] > 0, "валка повернулася з сіллю, талери=%d, сіль=%d" % [G.talers, int(G.res["salt"])])
 	# військовий похід
 	G.res["powder"] = 20; G.res["fish"] = 80; G.res["grain"] = 80; G.res["pryp"] = 150
 	for p in G.people: G.assign(int(p["id"]), "")
@@ -276,5 +278,63 @@ func _ready() -> void:
 	_check(st != "" and G.buildings[st]["level"] == 1 and G.buildings[st]["ready"] == 12.0, "старий сейв: ставок перенесено з готовою рибою")
 	_check(G.people[0]["job"] == st and G.T(G.people[2]["job"]) == "kukhnia", "старий сейв: люди лишились на своїх роботах")
 	_check(G.max_level("hata") == 2 and G.first_of("pole") != "" and G.first_of("pasika") == "", "старий сейв: рівні збережено, незбудоване не з'явилось")
+	# характерник і корчування
+	G.reset_save(); G.popups.clear()
+	var forest := Vector2i(-1, -1)
+	var grass := Vector2i(-1, -1)
+	for y in G.GRID.y:
+		for x in G.GRID.x:
+			var c := Vector2i(x, y)
+			if G.occupied_by(c) != "":
+				continue
+			if forest.x < 0 and G.terrain_at(c) == "t": forest = c
+			if grass.x < 0 and G.terrain_at(c) == "." and x > 2 and y > 2: grass = c
+	G.chervintsi = 100
+	_check(G.khar_cost() == 5, "характерник уперше коштує 5")
+	_check(G.terraform(grass, "w") and G.terrain_at(grass) == "w" and G.chervintsi == 95, "характерник викопав ставок")
+	_check(G.khar_cost() == 15, "удруге дорожче: %d" % G.khar_cost())
+	_check(G.place_reason("stavok", grass + Vector2i(1, 0)) == "" or G.place_reason("stavok", grass + Vector2i(1, -1)) == "" or G.place_reason("stavok", grass + Vector2i(-2, 0)) == "", "біля нової води можна ставити ставок")
+	_check(not G.terraform(Vector2i(G.buildings[G.first_of("hata")]["cell"][0], G.buildings[G.first_of("hata")]["cell"][1]), "w"), "під будівлею землю не міняють")
+	G.talers = 100
+	G.start_clearing(forest)
+	_check(G.talers == 60 and G.clearing.size() == 1, "корчування почалось")
+	G.advance(3600 * 25)
+	_check(G.terrain_at(forest) == "." and G.clearing.is_empty(), "за добу ліс розкорчували")
+	G.save_game(); G.terrain_mods = {}; G.load_game()
+	_check(G.terrain_at(forest) == "." and G.terrain_at(grass) == "w" and G.khar_used == 1, "змінена земля зберігається")
+	# шляхи й митниці
+	G.reset_save(); G.popups.clear()
+	_check(G.route_reason("kuchmanskyi") != "" and G.route_reason("solonyi") == "", "Кучманський шлях закритий для молодого козака")
+	G.res["honey"] = 30; G.res["pryp"] = 100
+	G.hire(0); G.hire(0)
+	var free_n: int = G.free_people().filter(func(p): return G.can_go(p)).size()
+	G.start_expedition("trade", 2, "solonyi")
+	_check(G.expeditions.size() == 1 and G.expeditions[0]["customs"].size() == 1, "валка з однією митницею (вільних було %d)" % free_n)
+	var got_customs := false
+	var g2 := 0
+	while not G.expeditions.is_empty() and g2 < 100:
+		G.advance(1800)
+		for p in G.popups:
+			if p["type"] == "customs":
+				got_customs = true
+				var m0: float = G.expedition_by_id(int(p["exp"]))["mult"]
+				G.resolve_customs(int(p["exp"]), int(p["idx"]), "pay")
+				_check(absf(G.expedition_by_id(int(p["exp"]))["mult"] - m0 * 0.85) < 0.001, "мито забирає 15%")
+			if p["type"] == "event":
+				G.resolve(p["event"], 0, int(p.get("exp", -1)))
+		G.popups = G.popups.filter(func(p): return p["type"] != "event" and p["type"] != "customs")
+		g2 += 1
+	_check(got_customs and G.expeditions.is_empty(), "митниця зупинила валку, а після рішення вона повернулась")
+	# сіль у заготівлі
+	G.reset_save(); G.popups.clear()
+	G.talers = 999; G.vplyv = 40
+	_build("zahotivlia"); G.advance(31 * 60)
+	G.assign(int(G.people[0]["id"]), S("zahotivlia"))
+	G.set_zahot_mode("taranya")
+	G.res["fish"] = 40; G.res["salt"] = 10; G.res["pryp"] = 0
+	var f0: float = G.res["fish"]
+	G.advance(3600)
+	var used: float = f0 - G.res["fish"]
+	_check(G.res["pryp"] > used * 1.9 and G.res["salt"] < 10, "тараня з сіллю: риби %.1f -> припасів %.1f" % [used, G.res["pryp"]])
 	G.reset_save()
 	get_tree().quit()

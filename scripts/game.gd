@@ -10,7 +10,13 @@ signal popup_ready          # з'явилась подія чи підсумок
 # --- Баланс ---
 const START_TALERS := 60
 const START_CHERVINTSI := 20
-const START_RES := {"fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "kharch": 24, "pryp": 0}
+const START_RES := {"fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "salt": 0, "kharch": 24, "pryp": 0}
+const DUTY := 0.15                  # мито на митниці: частка товару
+const BRIBE_SHARE := 0.06           # хабар: частка вартості товару, талерами одразу
+const BRIBE_CAUGHT := 0.3
+const DETOUR_EXTRA := 0.25          # обхід: на скільки довша дорога
+const DETOUR_BANDITS := 0.3
+const SALT_PER_TARANYA := 0.25      # тараня з сіллю: на кожну рибу чверть солі — і вдвічі більше припасів
 ## Раціон: кухня з кухарем годує всіх, скільки б людей не було. Рецепт вирішує, що з комори
 ## йде в казан і який бонус дає ситий хутір. Кращі страви відкриває рівень кухні.
 const RECIPES := {
@@ -20,7 +26,16 @@ const RECIPES := {
 	"korzhi":   {"name": "Медові коржі", "in": {"grain": 0.6, "honey": 0.4}, "out": 1.5, "work": 0.15, "lad": 8, "level": 2, "desc": "зерно й мед. Робота +15%, лад +8"},
 	"vecheria": {"name": "Святкова вечеря", "in": {"fish": 0.4, "grain": 0.4, "honey": 0.3}, "out": 1.6, "work": 0.20, "lad": 12, "level": 3, "desc": "риба, зерно й мед. Робота +20%, лад +12"},
 }
-const KITCHEN_BUFFER_H := 6.0       # кухня тримає харчу на стільки годин наперед, не більше
+const KITCHEN_BUFFER_H := 6.0
+# Характерник: міняє клітинку землі за ніч. Ціна росте плавно з кожним разом.
+const KHAR_COSTS := [5, 15, 30, 50, 80, 120]
+const KHAR_STEP_AFTER := 50
+const CLEAR_COST := 40              # корчувати ліс своїми силами: талери й доба часу
+const CLEAR_H := 24.0
+const CLEAR_MAX := 2                # скільки ділянок корчують одночасно
+const TERRAIN_NAMES := {".": "трава", "w": "вода", "p": "рілля", "t": "ліс"}
+const TERRAFORM := {"t": ["."], ".": ["p", "w"], "p": [".", "w"], "w": ["."]}
+const TERRAFORM_VERB := {".": "Розчистити під траву", "p": "Розорати на ріллю", "w": "Викопати ставок"}       # кухня тримає харчу на стільки годин наперед, не більше
 const ZAHOT_MODES := {"off": "Не сушити", "taranya": "Тараня (з риби)", "sukhari": "Сухарі (із зерна)", "both": "Тараня й сухарі"}
 const RAW_EAT_LAD_H := 1.0          # якщо харчу нема, їдять сировину сухом'ятку: лад падає, але повільно
 const LEVEL_MULT := [1.0, 1.3, 1.7]
@@ -62,6 +77,7 @@ var BUILD: Dictionary = {}
 var TRAITS: Dictionary = {}
 var NAMES: Dictionary = {}
 var PLACES: Dictionary = {}
+var ROUTES: Dictionary = {}
 var RANKS: Array = []
 var EVENTS: Array = []
 var GOALS: Array = []
@@ -100,7 +116,10 @@ var season_forecast := ""        # що сказала ворожка ("" — н
 var lyho := 0.0                  # приховане лихо (для знаків, наступний крок)
 var kitchen_recipe := "yushka"
 var zahot_mode := "off"
-var diet := ""                      # що їсть хутір зараз (рецепт), "" — без бонусу
+var diet := ""
+var terrain_mods := {}              # "x,y" -> нова місцевість
+var khar_used := 0
+var clearing: Array = []            # [{cell: [x,y], until: clock}] — корчування своїми силами                      # що їсть хутір зараз (рецепт), "" — без бонусу
 var eating_raw := false          # для UI: люди їдять сировину, бо харчу нема
 var starving := false            # для UI: нема ні харчу, ні сировини
 var unpaid := false              # для UI: наймитам не заплатили
@@ -119,6 +138,7 @@ func _ready() -> void:
 	TRAITS = _load_json("res://data/traits.json")
 	NAMES = _load_json("res://data/names.json")
 	PLACES = _load_json("res://data/places.json")
+	ROUTES = _load_json("res://data/routes.json")
 	RANKS = _load_json("res://data/ranks.json")
 	EVENTS = _load_json("res://data/events.json")
 	GOALS = _load_json("res://data/goals.json")
@@ -162,6 +182,9 @@ func new_game() -> void:
 		_new_building(t, START_LAYOUT[t], 0 if t == "stavok" else 1)
 	kitchen_recipe = "yushka"
 	diet = ""
+	terrain_mods = {}
+	khar_used = 0
+	clearing = []
 	zahot_mode = "off"
 	people = []
 	_add_person({"name": "Ти", "kind": "hero", "traits": ["pratsovytyi"]})
@@ -201,6 +224,7 @@ func save_game() -> void:
 		"shift_end": shift_end, "shift_no": shift_no, "deeds_claimed": deeds_claimed, "event_timer": event_timer,
 		"season_idx": season_idx, "season_end": season_end, "season_yield": season_yield,
 		"season_forecast": season_forecast, "lyho": lyho,
+		"terrain_mods": terrain_mods, "khar_used": khar_used, "clearing": clearing,
 		"kitchen_recipe": kitchen_recipe, "zahot_mode": zahot_mode,
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -229,6 +253,7 @@ func load_game() -> bool:
 	season_idx = int(d.get("season_idx", 0)); season_end = d.get("season_end", clock + SEASON_H * 3600.0)
 	season_yield = d.get("season_yield", "normal"); season_forecast = d.get("season_forecast", "normal")
 	lyho = d.get("lyho", 0.0)
+	terrain_mods = d.get("terrain_mods", {}); khar_used = int(d.get("khar_used", 0)); clearing = d.get("clearing", [])
 	kitchen_recipe = d.get("kitchen_recipe", "yushka"); zahot_mode = d.get("zahot_mode", "off")
 	if not RECIPES.has(kitchen_recipe):
 		kitchen_recipe = "yushka"
@@ -411,9 +436,22 @@ func _sim(sec: float) -> void:
 				e["waiting"] = true
 				popups.append({"type": "event", "event": ev["id"], "exp": e["id"]})
 				popup_ready.emit()
+	for e in expeditions:
+		if e["waiting"]:
+			continue
+		for i in e.get("customs", []).size():
+			var c: Dictionary = e["customs"][i]
+			if not c["done"] and clock >= float(c["at"]):
+				c["done"] = true
+				e["waiting"] = true
+				popups.append({"type": "customs", "exp": e["id"], "idx": i})
+				popup_ready.emit()
+				break
 	for e in expeditions.duplicate():
 		if not e["waiting"] and clock >= e["end"]:
 			_finish_expedition(e)
+
+	_tick_clearing()
 
 	# Сезон
 	while clock >= season_end:
@@ -1035,34 +1073,57 @@ func _party_score(p: Dictionary, kind: String) -> float:
 	return s
 
 
-func trade_cargo(n: int) -> Dictionary:
-	var cap: int = int(PLACES["crimea"]["carry"]) * n
+## Що візьме валка: найдорожче добро зі списку шляху, поки є місце на возах.
+func trade_cargo(n: int, route: String = "solonyi") -> Dictionary:
+	var rt: Dictionary = ROUTES[route]
+	var cap: int = int(rt["carry"]) * n
+	var goods: Array = rt["goods"].duplicate()
+	goods.sort_custom(func(a, b): return float(RES[a]["crimea"]) > float(RES[b]["crimea"]))
 	var cargo := {}
-	for r in ["honey", "wool"]:
-		var take := mini(int(res[r]), cap)
+	for r in goods:
+		var keep := 0
+		if r == "fish" or r == "grain":
+			keep = 20      # трохи риби й зерна лишаємо кухні
+		var take := mini(int(res[r]) - keep, cap)
 		if take > 0:
 			cargo[r] = take
 			cap -= take
 	return cargo
 
 
-func trade_value(cargo: Dictionary) -> int:
+func trade_value(cargo: Dictionary, route: String = "solonyi") -> int:
 	var v := 0.0
 	for r in cargo:
 		v += cargo[r] * float(RES[r]["crimea"])
-	return int(v)
+	return int(v * float(ROUTES[route]["price"]))
 
 
-func expedition_reason(kind: String, n: int) -> String:
-	var place: Dictionary = PLACES["crimea" if kind == "trade" else "pokhid"]
+func route_reason(route: String) -> String:
+	var rk: int = int(ROUTES[route]["rank"])
+	if rank_index() < rk:
+		return "Шлях відкривається зі званням «%s»" % RANKS[rk]["name"]
+	return ""
+
+
+func _place(kind: String, route: String) -> Dictionary:
+	return ROUTES[route] if kind == "trade" else PLACES["pokhid"]
+
+
+func expedition_reason(kind: String, n: int, route: String = "solonyi") -> String:
+	var place: Dictionary = _place(kind, route)
+	if kind == "trade" and route_reason(route) != "":
+		return route_reason(route)
 	if n < int(place["min_people"]):
 		return "Потрібно щонайменше %d людей" % int(place["min_people"])
 	if free_people().filter(func(p): return can_go(p)).size() < n:
 		return "Стільки людей без роботи чи з додаткових місць немає"
-	if res["pryp"] < supplies_need(kind, n):
-		return "Бракує припасів: треба %d, є %d" % [supplies_need(kind, n), int(res["pryp"])]
-	if kind == "trade" and trade_cargo(n).is_empty():
-		return "Нема чого везти: потрібні мед або вовна"
+	if res["pryp"] < supplies_need(kind, n, route):
+		return "Бракує припасів: треба %d, є %d" % [supplies_need(kind, n, route), int(res["pryp"])]
+	if kind == "trade" and trade_cargo(n, route).is_empty():
+		var names: Array[String] = []
+		for r in ROUTES[route]["goods"]:
+			names.append(RES[r]["name"].to_lower())
+		return "Нема чого везти: на цьому шляху беруть %s" % ", ".join(names)
 	if kind == "war":
 		if rank_index() < 1:
 			return "Товариство кличе лише господарів"
@@ -1071,10 +1132,10 @@ func expedition_reason(kind: String, n: int) -> String:
 	return ""
 
 
-func start_expedition(kind: String, n: int) -> void:
-	if expedition_reason(kind, n) != "":
+func start_expedition(kind: String, n: int, route: String = "solonyi") -> void:
+	if expedition_reason(kind, n, route) != "":
 		return
-	var place: Dictionary = PLACES["crimea" if kind == "trade" else "pokhid"]
+	var place: Dictionary = _place(kind, route)
 	var party := pick_party(n, kind)
 	var ids: Array = []
 	var jobs := {}
@@ -1087,22 +1148,81 @@ func start_expedition(kind: String, n: int) -> void:
 	for b in jobs:
 		if b != "":
 			_normalize_slots(b)
-	res["pryp"] -= float(supplies_need(kind, n))
+	res["pryp"] -= float(supplies_need(kind, n, route))
 	var cargo := {}
 	if kind == "trade":
-		cargo = trade_cargo(n)
+		cargo = trade_cargo(n, route)
 		for r in cargo:
 			res[r] -= cargo[r]
 	else:
 		res["powder"] -= n * int(place["powder_per"])
 	var dur := float(place["hours"]) * 3600.0
-	var e := {"id": next_id, "kind": kind, "people": ids, "cargo": cargo, "start": clock, "end": clock + dur,
-		"event_at": clock + dur * randf_range(0.35, 0.7), "event_done": randf() > 0.75,
-		"waiting": false, "mult": 1.0, "deaths": 0, "events": []}
+	var danger := float(place.get("danger", 0.25))
+	var e := {"id": next_id, "kind": kind, "route": route, "people": ids, "cargo": cargo, "start": clock, "end": clock + dur,
+		"event_at": clock + dur * randf_range(0.35, 0.7), "event_done": randf() > danger,
+		"waiting": false, "mult": 1.0, "deaths": 0, "events": [], "customs": [], "log": []}
+	if kind == "trade":
+		var cs: Array = place["customs"]
+		for i in cs.size():
+			e["customs"].append({"name": cs[i], "at": clock + dur * float(i + 1) / float(cs.size() + 1) * 0.9, "done": false})
 	next_id += 1
 	expeditions.append(e)
-	log_msg("%s: вирушило %d людей." % [place["name"], n])
+	log_msg("%s: вирушило %d людей." % [place["name"], n] if kind == "war" else "Валка рушила: %s, %d людей." % [place["name"], n])
 	changed.emit()
+
+
+# ================= Митниці =================
+
+func bribe_cost(e: Dictionary) -> int:
+	return maxi(5, int(trade_value(e["cargo"], e.get("route", "solonyi")) * BRIBE_SHARE))
+
+
+func _has_trait(e: Dictionary, t: String) -> bool:
+	for pid in e["people"]:
+		var p = person_by_id(int(pid))
+		if p != null and t in p["traits"]:
+			return true
+	return false
+
+
+## Рішення на митниці: "pay" — мито, "bribe" — хабар, "detour" — обхід манівцями.
+func resolve_customs(eid: int, idx: int, choice: String) -> String:
+	var e = expedition_by_id(eid)
+	if e == null:
+		return ""
+	var cname: String = e["customs"][idx]["name"]
+	var txt := ""
+	match choice:
+		"pay":
+			e["mult"] = float(e["mult"]) * (1.0 - DUTY)
+			txt = "Митник перелічив вози й узяв своє, %d%% товару. Валка йде далі." % int(DUTY * 100)
+			e["log"].append("%s: заплатили мито." % cname)
+		"bribe":
+			var cost := bribe_cost(e)
+			if talers < cost:
+				return resolve_customs(eid, idx, "pay")
+			talers -= cost
+			if randf() < BRIBE_CAUGHT:
+				e["mult"] = float(e["mult"]) * 0.7
+				txt = "Митник гроші взяв, а тоді покликав старшого. Хабар пропав, і третину товару забрали «в казну»."
+				e["log"].append("%s: на хабарі попалися, втратили третину товару." % cname)
+			else:
+				txt = "Митник подивився в інший бік. Валка пройшла, ніхто й воза не відкрив."
+				e["log"].append("%s: пройшли за хабар." % cname)
+		"detour":
+			var dur := float(e["end"]) - float(e["start"])
+			e["end"] = float(e["end"]) + dur * DETOUR_EXTRA
+			var risk := DETOUR_BANDITS * (0.5 if _has_trait(e, "buvalyi") else 1.0)
+			if randf() < risk:
+				e["mult"] = float(e["mult"]) * 0.75
+				txt = "Манівцями йшли довго, а в балці чекали розбійники. Відбилися, та чверть товару лишили в степу."
+				e["log"].append("%s: обійшли манівцями, але втратили чверть товару на розбійниках." % cname)
+			else:
+				txt = "Степом, балками, без доріг. Довше, зате мита ніхто не взяв."
+				e["log"].append("%s: обійшли манівцями без мита." % cname)
+	e["waiting"] = false
+	changed.emit()
+	return txt
 
 
 func expedition_by_id(eid: int) -> Variant:
@@ -1135,21 +1255,30 @@ func _finish_expedition(e: Dictionary) -> void:
 			party.append(p)
 	var title := ""
 	if e["kind"] == "trade":
-		title = "Валок повернувся з Криму"
+		var route: String = e.get("route", "solonyi")
+		var rt: Dictionary = ROUTES[route]
+		title = "Валка повернулася: %s" % rt["name"]
 		var bonus := 1.0
 		for p in party:
 			if "pyiak" in p["traits"]:
 				bonus = float(TRAITS["pyiak"]["trade"])
-		var got := int(trade_value(e["cargo"]) * float(e["mult"]) * bonus)
+		var got := int(trade_value(e["cargo"], route) * float(e["mult"]) * bonus)
 		talers += got
 		stats["earned"] = int(stats["earned"]) + got
 		var parts: Array[String] = []
 		for r in e["cargo"]:
 			parts.append("%s ×%d" % [RES[r]["name"].to_lower(), int(e["cargo"][r])])
+		for l in e.get("log", []):
+			lines.append(l)
 		lines.append("Продали %s." % ", ".join(parts))
 		lines.append("Виторг: [b]%d талерів[/b]." % got)
+		var salt := int(round(float(rt["salt_per"]) * party.size() * clampf(float(e["mult"]), 0.5, 1.0)))
+		salt = mini(salt, maxi(0, storage() - int(res["salt"])))
+		if salt > 0:
+			res["salt"] += salt
+			lines.append("Привезли солі: [b]%d[/b]." % salt)
 		if bonus > 1.0:
-			lines.append("Пияк у валку знав усіх корчмарів у Кафі: +20%.")
+			lines.append("Пияк у валці знав усіх корчмарів: +20%.")
 	else:
 		title = "Загін повернувся з походу"
 		var safety := 1.0
@@ -1442,8 +1571,8 @@ func deeds_ready() -> int:
 
 # ================= Сезони =================
 
-func supplies_need(kind: String, n: int) -> int:
-	var pl: Dictionary = PLACES["crimea" if kind == "trade" else "pokhid"]
+func supplies_need(kind: String, n: int, route: String = "solonyi") -> int:
+	var pl: Dictionary = _place(kind, route)
 	return int(ceil(n * float(pl["hours"]) * FOOD_PER_PERSON_H))
 
 
@@ -1613,7 +1742,12 @@ func _run_zahotivlia(h: float) -> void:
 	if units <= 0.0:
 		return
 	res[src] -= units
-	res["pryp"] += units
+	var bonus := 0.0
+	if src == "fish" and res["salt"] > 0.0:
+		bonus = minf(units, res["salt"] / SALT_PER_TARANYA)
+		bonus = minf(bonus, maxf(0.0, storage() - res["pryp"] - units))
+		res["salt"] -= bonus * SALT_PER_TARANYA
+	res["pryp"] += units + bonus
 
 
 ## Для UI: [харчу на год, {сировина: на год}]
@@ -1743,7 +1877,98 @@ func size_of(t: String) -> Vector2i:
 func terrain_at(c: Vector2i) -> String:
 	if c.x < 0 or c.y < 0 or c.x >= GRID.x or c.y >= GRID.y:
 		return "t"
+	var k := "%d,%d" % [c.x, c.y]
+	if terrain_mods.has(k):
+		return terrain_mods[k]
 	return TERRAIN[c.y][c.x]
+
+
+func terrain_orig(c: Vector2i) -> String:
+	return TERRAIN[c.y][c.x]
+
+
+func in_grid(c: Vector2i) -> bool:
+	return c.x >= 0 and c.y >= 0 and c.x < GRID.x and c.y < GRID.y
+
+
+# ================= Характерник і корчування =================
+
+func khar_cost() -> int:
+	if khar_used < KHAR_COSTS.size():
+		return int(KHAR_COSTS[khar_used])
+	return int(KHAR_COSTS[-1]) + KHAR_STEP_AFTER * (khar_used - KHAR_COSTS.size() + 1)
+
+
+func clearing_at(c: Vector2i) -> Variant:
+	for cl in clearing:
+		if int(cl["cell"][0]) == c.x and int(cl["cell"][1]) == c.y:
+			return cl
+	return null
+
+
+## Чому цю клітинку не можна змінити (порожньо — можна).
+func terraform_reason(c: Vector2i, to: String) -> String:
+	if not in_grid(c):
+		return "Це вже не твоя земля"
+	if occupied_by(c) != "":
+		return "Тут стоїть будівля"
+	if clearing_at(c) != null:
+		return "Тут уже корчують"
+	if not to in TERRAFORM.get(terrain_at(c), []):
+		return "Так цю землю не переробиш"
+	return ""
+
+
+func terraform(c: Vector2i, to: String) -> bool:
+	if terraform_reason(c, to) != "" or chervintsi < khar_cost():
+		return false
+	chervintsi -= khar_cost()
+	khar_used += 1
+	var from := terrain_at(c)
+	terrain_mods["%d,%d" % [c.x, c.y]] = to
+	var lines := {
+		".": "Зранку на місці лісу — рівна трава, навіть пнів нема. Хто корчував, ніхто не бачив.",
+		"p": "Земля за ніч переорана, скиби ще парують. Волів у характерника нема.",
+		"w": "Вранці там стоїть вода, чиста й холодна. Звідки взялася — характерник не каже.",
+	}
+	if from == "w":
+		lines["."] = "Вода пішла в землю, лишилася тверда трава. Риба кудись поділася."
+	log_msg(lines[to])
+	popups.append({"type": "result", "title": "Характерник зробив своє", "text": lines[to]})
+	popup_ready.emit()
+	changed.emit()
+	return true
+
+
+func clear_reason(c: Vector2i) -> String:
+	if terrain_at(c) != "t":
+		return "Корчувати можна лише ліс"
+	var r := terraform_reason(c, ".")
+	if r != "":
+		return r
+	if clearing.size() >= CLEAR_MAX:
+		return "Уже корчують %d ділянки, більше рук нема" % CLEAR_MAX
+	if talers < CLEAR_COST:
+		return "Треба %d тал." % CLEAR_COST
+	return ""
+
+
+func start_clearing(c: Vector2i) -> void:
+	if clear_reason(c) != "":
+		return
+	talers -= CLEAR_COST
+	clearing.append({"cell": [c.x, c.y], "until": clock + CLEAR_H * 3600.0})
+	log_msg("Почали корчувати ліс. Буде готово за добу.")
+	changed.emit()
+
+
+func _tick_clearing() -> void:
+	for cl in clearing.duplicate():
+		if clock >= float(cl["until"]):
+			clearing.erase(cl)
+			terrain_mods["%d,%d" % [int(cl["cell"][0]), int(cl["cell"][1])]] = "."
+			log_msg("Ліс розкорчували: є нова ділянка під забудову.")
+			changed.emit()
 
 
 func occupied_by(c: Vector2i, ignore: String = "") -> String:

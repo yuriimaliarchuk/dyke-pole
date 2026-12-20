@@ -29,6 +29,12 @@
     "buy": 15,
     "crimea": 10
   },
+  "salt": {
+    "name": "Сіль",
+    "sell": 4,
+    "buy": 9,
+    "crimea": 0
+  },
   "kharch": {
     "name": "Харч",
     "trade": false

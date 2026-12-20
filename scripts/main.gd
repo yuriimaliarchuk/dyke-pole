@@ -477,6 +477,8 @@ func _refresh() -> void:
 		_placement_panel()
 	elif view.selected != "":
 		_building_panel(view.selected)
+	elif view.sel_cell.x >= 0 and tab == "khutir":
+		_cell_panel(view.sel_cell)
 	else:
 		_goal_card(panel_box, true)
 	_layout_panel()
@@ -497,19 +499,23 @@ func _layout_panel() -> void:
 	var ph := 250.0
 	if view.selected != "" or view.placing != "":
 		ph = 470.0 if view.selected != "" else 330.0
+	elif view.sel_cell.x >= 0:
+		ph = 400.0
 	panel.position = Vector2(0, H - NAV_H - ph)
 	panel.size = Vector2(W, ph)
 	build_fab.position = Vector2(W - 220, panel.position.y - 84)
-	build_fab.visible = view.placing == "" and view.selected == "" and tab == "khutir"
+	build_fab.visible = view.placing == "" and view.selected == "" and view.sel_cell.x < 0 and tab == "khutir"
 	view.clip_size = Vector2(W, H - TOP_H - NAV_H)
 	var visible_h := H - NAV_H - ph - TOP_H
-	var focus := view.selected if view.selected != "" else ("ghost:%s" % str(view.ghost) if view.placing != "" else "")
+	var focus := view.selected if view.selected != "" else ("ghost:%s" % str(view.ghost) if view.placing != "" else ("cell:%s" % str(view.sel_cell) if view.sel_cell.x >= 0 else ""))
 	if focus != _last_focus:
 		_last_focus = focus
 		if view.selected != "":
 			view.center_on(view.rect_of(view.selected).get_center(), visible_h)
 		elif view.placing != "" and view.ghost.x >= 0:
 			view.center_on((Vector2(view.ghost) + Vector2(G.size_of(view.placing)) / 2.0) * G.CELL, visible_h)
+		elif view.sel_cell.x >= 0:
+			view.center_on((Vector2(view.sel_cell) + Vector2(0.5, 0.5)) * G.CELL, visible_h)
 
 
 func _start_camera() -> void:
@@ -539,9 +545,11 @@ func _refresh_top() -> void:
 	var store := G.storage()
 	var goods := "[color=%s]Риба[/color] %s  [color=%s]Зерно[/color] %s  [color=%s]Мед[/color] %s  [color=%s]Вовна[/color] %s  [color=%s]Порох[/color] %s  [color=%s]Припаси[/color] %s  [color=%s]/%d[/color]" % [
 		m, _num(r["fish"]), m, _num(r["grain"]), m, _num(r["honey"]), m, _num(r["wool"]), m, _num(r["powder"]), m, _num(r["pryp"]), m, store]
+	if r["salt"] >= 1.0:
+		goods = goods.replace("  [color=%s]Припаси" % m, "  [color=%s]Сіль[/color] %s  [color=%s]Припаси" % [m, _num(r["salt"]), m])
 	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.shift_end - G.clock)]
 	var season_line := "[color=%s]%s[/color]   [color=%s]ще %s[/color]" % [_hex(C_GOLD) if G.yield_known() else _hex(C_TEXT), G.season_text(), m, G.fmt_time(G.season_end - G.clock)]
-	var t := "%s\n%s\n%s\n%s" % [rank_line, season_line, res_line, goods]
+	var t := "%s\n%s\n%s\n[font_size=18]%s[/font_size]" % [rank_line, season_line, res_line, goods.replace("  ", " ")]
 	if top_bar.text != t:
 		top_bar.text = t
 
@@ -637,7 +645,8 @@ func _building_panel(id: String) -> void:
 		panel_box.add_child(_live(_rich("", 20), func():
 			var r := G.type_rate("zahotivlia")
 			var st := "не сушить" if G.zahot_mode == "off" else "сушить [b]%.1f/год[/b]" % r
-			return "Припасів: [b]%d[/b] · %s. Бере лише з комори." % [int(G.res["pryp"]), st]))
+			var salt_txt := "\nСіль: %d. Тараня із сіллю дає вдвічі більше припасів (чверть солі на рибину)." % int(G.res["salt"]) if G.res["salt"] >= 1.0 else "\nЗ сіллю тараня дає вдвічі більше припасів. Сіль везуть чумаки."
+			return "Припасів: [b]%d[/b] · %s. Бере лише з комори.%s" % [int(G.res["pryp"]), st, salt_txt]))
 		var zh := HFlowContainer.new()
 		zh.add_theme_constant_override("h_separation", 8)
 		zh.add_theme_constant_override("v_separation", 8)
@@ -894,7 +903,7 @@ func _map_sheet() -> void:
 				var ex = G.expedition_by_id(eid)
 				if ex == null:
 					return "Повернулися."
-				var nm: String = G.PLACES["crimea" if ex["kind"] == "trade" else "pokhid"]["name"]
+				var nm: String = G.ROUTES[ex.get("route", "solonyi")]["name"] if ex["kind"] == "trade" else G.PLACES["pokhid"]["name"]
 				if ex["waiting"]:
 					return "%s: гонець чекає твого рішення!" % nm
 				return "%s: повернуться за %s" % [nm, G.fmt_time(ex["end"] - G.clock)]))
@@ -970,15 +979,61 @@ func _map_sheet() -> void:
 	if G.rank_index() < 1:
 		sheet_box.add_child(_label("Козаки йдуть лише до господарів (вплив 30).", 20, C_MUTED))
 
-	# Торговий валок
+	# Чумацькі шляхи
 	sheet_box.add_child(HSeparator.new())
-	_expedition_block("trade")
+	_routes_block()
 	sheet_box.add_child(HSeparator.new())
 	_expedition_block("war")
 
 
+func _routes_block() -> void:
+	sheet_box.add_child(_title("Чумацькі шляхи", 30))
+	sheet_box.add_child(_label("Валка везе добро далеко, де за нього дають більше, і вертається із сіллю. Беруть людей без роботи чи з додаткових місць і припаси в дорогу. На митницях вирішуєш ти: платити, дати хабар чи йти манівцями.", 20, C_MUTED))
+	var n_lbl := _live(_label("", 24, C_TEXT, false), func(): return "У валці людей: %d" % trade_n)
+	var minus := _button("−", func():
+		trade_n = maxi(1, trade_n - 1)
+		_tick_live())
+	var plus := _button("+", func():
+		trade_n = mini(G.people.size(), trade_n + 1)
+		_tick_live())
+	minus.custom_minimum_size = Vector2(70, 60)
+	plus.custom_minimum_size = Vector2(70, 60)
+	sheet_box.add_child(_row([minus, n_lbl, plus]))
+	sheet_box.add_child(_live(_rich("", 21), func():
+		var can := G.free_people().filter(func(p): return G.can_go(p)).size()
+		return "Можуть піти: [b]%d[/b] · припасів є [b]%d[/b] · солі в коморі %d" % [can, int(G.res["pryp"]), int(G.res["salt"])]))
+	for rk in G.ROUTES:
+		var route: String = rk
+		var rt: Dictionary = G.ROUTES[rk]
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 6)
+		box.add_child(_rich("[b]%s[/b] · %s · %d год · митниць: %d" % [rt["name"], rt["to"], int(rt["hours"]), rt["customs"].size()], 23))
+		box.add_child(_label(rt["desc"], 19, C_MUTED))
+		box.add_child(_live(_rich("", 20), func():
+			var rr := G.route_reason(route)
+			if rr != "":
+				return "[color=%s]%s[/color]" % [_hex(C_BAD), rr]
+			var cargo := G.trade_cargo(trade_n, route)
+			var need := G.supplies_need("trade", trade_n, route)
+			var sup := "Припаси: [color=%s]%d[/color]" % [_hex(C_GOOD) if G.res["pryp"] >= need else _hex(C_BAD), need]
+			if cargo.is_empty():
+				return "%s · везти нічого" % sup
+			var parts: Array[String] = []
+			for r in cargo:
+				parts.append("%s ×%d" % [G.RES[r]["name"].to_lower(), int(cargo[r])])
+			return "%s · візьмуть %s\nДадуть близько [b]%d тал.[/b] (на ярмарку ~%d) і ~%d солі, якщо без утрат" % [
+				sup, ", ".join(parts), G.trade_value(cargo, route), _local_value(cargo), int(rt["salt_per"]) * trade_n]))
+		box.add_child(_live(_button("", func(): G.start_expedition("trade", trade_n, route)),
+			func(): return "Рушати · %d год" % int(rt["hours"]),
+			func(): return G.expedition_reason("trade", trade_n, route) != ""))
+		box.add_child(_live(_label("", 19, C_BAD), func():
+			var r := G.expedition_reason("trade", trade_n, route)
+			return "" if r == G.route_reason(route) else r))
+		sheet_box.add_child(box)
+
+
 func _expedition_block(kind: String) -> void:
-	var pl: Dictionary = G.PLACES["crimea" if kind == "trade" else "pokhid"]
+	var pl: Dictionary = G.PLACES["pokhid"]
 	sheet_box.add_child(_title(pl["name"], 28))
 	sheet_box.add_child(_label(pl["desc"], 20, C_MUTED))
 	var n_lbl := _live(_label("", 24, C_TEXT, false), func(): return "Людей: %d" % (trade_n if kind == "trade" else war_n))
@@ -1083,6 +1138,24 @@ func _next_popup() -> void:
 			show_dialog(p["title"], p["text"], [{"text": "Добре", "cb": func(): pass}])
 		"event":
 			_show_event(p["event"], int(p.get("exp", -1)))
+		"customs":
+			_show_customs(int(p["exp"]), int(p["idx"]))
+
+
+func _show_customs(eid: int, idx: int) -> void:
+	var e = G.expedition_by_id(eid)
+	if e == null:
+		return
+	var cname: String = e["customs"][idx]["name"]
+	var bribe := G.bribe_cost(e)
+	var text := "[color=#6b4a2a]Гонець від валки:[/color]\n\nДорогу перегородив шлагбаум: %s. Митник ходить між возами й рахує мішки.\n\nМито — %d%% товару. Можна сунути йому в руку, а можна звернути з дороги й піти степом, та там неспокійно." % [cname, int(G.DUTY * 100)]
+	var done := func(res_text: String): show_dialog(cname, res_text, [{"text": "Далі", "cb": func(): pass}])
+	show_dialog(cname, text, [
+		{"text": "Заплатити мито (−%d%% товару)" % int(G.DUTY * 100), "cb": func(): done.call(G.resolve_customs(eid, idx, "pay"))},
+		{"text": "Дати хабар · %d тал.  (шанс ~%d%%)" % [bribe, int((1.0 - G.BRIBE_CAUGHT) * 100)], "disabled": G.talers < bribe,
+			"cb": func(): done.call(G.resolve_customs(eid, idx, "bribe"))},
+		{"text": "Обійти манівцями (довше, можуть бути розбійники)", "cb": func(): done.call(G.resolve_customs(eid, idx, "detour"))},
+	])
 
 
 func _show_event(event_id: String, exp_id: int) -> void:
@@ -1137,6 +1210,7 @@ func _open_build_menu() -> void:
 
 func _start_placing(t: String) -> void:
 	view.selected = ""
+	view.sel_cell = Vector2i(-1, -1)
 	view.placing = t
 	view.ghost = _suggest_cell(t)
 	_refresh()
@@ -1157,6 +1231,57 @@ func _suggest_cell(t: String) -> Vector2i:
 					best_d = d
 					best = c
 	return best if best.x >= 0 else cc
+
+
+## Панель порожньої клітинки: що тут за земля і що з нею можна зробити.
+func _cell_panel(c: Vector2i) -> void:
+	var ter := G.terrain_at(c)
+	var head := _title("Земля: %s" % G.TERRAIN_NAMES.get(ter, "?"), 30)
+	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var close := _button("×", func():
+		view.sel_cell = Vector2i(-1, -1)
+		view.queue_redraw()
+		_refresh())
+	close.custom_minimum_size = Vector2(60, 50)
+	panel_box.add_child(_row([head, close]))
+	var hint := {".": "Тут можна ставити будь-що, крім поля.", "p": "На ріллі ставлять лише поле.",
+		"w": "Біля води ставлять ставок. На воді будувати не можна.", "t": "У лісі будувати не можна."}
+	panel_box.add_child(_label(hint.get(ter, ""), 20, C_MUTED))
+	var cl = G.clearing_at(c)
+	if cl != null:
+		panel_box.add_child(_live(_label("", 22, C_GOLD), func():
+			var x = G.clearing_at(c)
+			return "Корчують: ще %s" % G.fmt_time(float(x["until"]) - G.clock) if x != null else "Розкорчували"))
+		return
+	if G.occupied_by(c) != "":
+		return
+	# Своїми силами
+	if ter == "t":
+		panel_box.add_child(_live(_button("Корчувати своїми силами · %d тал. · доба" % G.CLEAR_COST, func(): G.start_clearing(c); _refresh()),
+			Callable(), func(): return G.clear_reason(c) != ""))
+		panel_box.add_child(_live(_label("", 19, C_BAD), func(): return G.clear_reason(c)))
+	# Характерник
+	var kz := _label("Характерник", 26, Color("#d9c189"))
+	kz.add_theme_font_override("font", serif)
+	panel_box.add_child(kz)
+	panel_box.add_child(_label("Приходить уночі й до ранку робить із землею, що попросиш. Як — не питай.", 19, C_MUTED))
+	for to in G.TERRAFORM.get(ter, []):
+		var tt: String = to
+		panel_box.add_child(_live(_button("", func():
+			if G.terraform(c, tt):
+				view.queue_redraw()
+				_refresh()),
+			func(): return "%s · %d червінців" % [G.TERRAFORM_VERB[tt], G.khar_cost()],
+			func(): return G.chervintsi < G.khar_cost() or G.terraform_reason(c, tt) != ""))
+	panel_box.add_child(_live(_label("", 18, C_MUTED), func():
+		return "Кожен наступний раз дорожчий: зараз %d, далі %d червінців." % [G.khar_cost(), _next_khar()]))
+
+
+func _next_khar() -> int:
+	G.khar_used += 1
+	var v := G.khar_cost()
+	G.khar_used -= 1
+	return v
 
 
 func _placement_panel() -> void:

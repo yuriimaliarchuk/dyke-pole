@@ -16,6 +16,8 @@ const RES_COL := {"fish": Color("#b9c7cc"), "grain": Color("#e8c25a"), "honey": 
 var selected := ""
 var placing := ""                  # тип будівлі, яку зараз розміщуємо
 var ghost := Vector2i(-1, -1)      # ліва верхня клітинка «привида»
+var sel_cell := Vector2i(-1, -1)   # вибрана порожня клітинка (для характерника)
+var _tile_src := {}                # місцевість -> клітинка-зразок на підкладці
 var font: Font
 var zoom := 1.0
 var clip_size := Vector2(720, 1026)  # видима область (задає main.gd)
@@ -40,6 +42,29 @@ func _ready() -> void:
 		_icons[k] = load("res://assets/khutir/b_%s.png" % k)
 	if font == null:
 		font = get_theme_default_font()
+	_find_tile_sources()
+
+
+## Для змінених клітинок беремо шматок підкладки з клітинки того ж типу, оточеної такими ж.
+func _find_tile_sources() -> void:
+	for want in ["." , "w", "p", "t"]:
+		var best := Vector2i(-1, -1)
+		var best_score := -1
+		for y in G.GRID.y:
+			for x in G.GRID.x:
+				var c := Vector2i(x, y)
+				if G.terrain_orig(c) != want:
+					continue
+				var sc := 0
+				for dy in [-1, 0, 1]:
+					for dx in [-1, 0, 1]:
+						var n := c + Vector2i(dx, dy)
+						if G.in_grid(n) and G.terrain_orig(n) == want:
+							sc += 1
+				if sc > best_score:
+					best_score = sc
+					best = c
+		_tile_src[want] = best
 
 
 func land_size() -> Vector2:
@@ -158,8 +183,13 @@ func _icon_for(b: String) -> Texture2D:
 
 func _draw() -> void:
 	draw_texture_rect(_ground, Rect2(Vector2.ZERO, land_size()), false)
+	_draw_terrain_mods()
 	if placing != "":
 		_draw_grid()
+	if sel_cell.x >= 0 and placing == "":
+		var sr := Rect2(Vector2(sel_cell) * G.CELL, Vector2(G.CELL, G.CELL))
+		draw_rect(sr, Color(1, 0.95, 0.7, 0.25), true)
+		draw_rect(sr, Color("#b8862a"), false, 4.0)
 	var order: Array = G.buildings.keys()
 	order.sort_custom(func(a, c): return rect_of(a).end.y < rect_of(c).end.y)
 	for b in order:
@@ -173,6 +203,25 @@ func _draw() -> void:
 	for f in _floaters:
 		var a: float = 1.0 - f["t"] / 1.2
 		_label(f["text"], f["pos"] - Vector2(0, f["t"] * 60.0), 28, Color(0.15, 0.35, 0.12, a))
+
+
+func _draw_terrain_mods() -> void:
+	var k := Vector2(_ground.get_size()) / land_size()
+	for key in G.terrain_mods:
+		var parts: PackedStringArray = key.split(",")
+		var c := Vector2i(int(parts[0]), int(parts[1]))
+		var src: Vector2i = _tile_src.get(G.terrain_mods[key], Vector2i(-1, -1))
+		if src.x < 0:
+			continue
+		var dst := Rect2(Vector2(c) * G.CELL, Vector2(G.CELL, G.CELL))
+		var reg := Rect2(Vector2(src) * G.CELL * k, Vector2(G.CELL, G.CELL) * k)
+		draw_texture_rect_region(_ground, dst, reg)
+	for cl in G.clearing:
+		var c := Vector2i(int(cl["cell"][0]), int(cl["cell"][1]))
+		var r := Rect2(Vector2(c) * G.CELL, Vector2(G.CELL, G.CELL))
+		draw_rect(r, Color(0.55, 0.4, 0.2, 0.35), true)
+		_label("корчують", r.get_center() + Vector2(0, -6), 17, INK)
+		_label(G.fmt_time(float(cl["until"]) - G.clock), r.get_center() + Vector2(0, 16), 17, INK)
 
 
 func _draw_grid() -> void:
@@ -325,5 +374,16 @@ func _tap(pos: Vector2) -> void:
 		if rect_of(b).grow(6).has_point(pos) or icon_rect(b).has_point(pos):
 			if best == "" or rect_of(b).end.y > rect_of(best).end.y:
 				best = b
+	if best == "":
+		# Тап по порожній землі: якщо щось було відкрито — закриваємо, інакше вибираємо клітинку
+		if selected != "" or sel_cell.x >= 0:
+			selected = ""
+			sel_cell = Vector2i(-1, -1)
+		else:
+			sel_cell = cell_at(pos)
+		building_tapped.emit("")
+		queue_redraw()
+		return
+	sel_cell = Vector2i(-1, -1)
 	selected = best
 	building_tapped.emit(best)
