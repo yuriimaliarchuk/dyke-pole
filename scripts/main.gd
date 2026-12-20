@@ -790,6 +790,19 @@ func _goal_card(box: VBoxContainer, compact: bool) -> void:
 			return "Нова зміна через %s: на додаткових місцях зміниться настрій." % G.fmt_time(G.shift_end - G.clock)))
 
 
+## Усі точки, де витрачаються червінці (цифри беруться з гри, щоб не розійтися з балансом).
+func _chervintsi_uses() -> String:
+	var k: Array = G.KHAR_COSTS
+	var lines: Array[String] = [
+		"• пришвидшити будову — по червінцю за кожні %d хвилин;" % int(G.SKIP_MIN_PER_CHERVINETS),
+		"• наповнити ставок, поле чи пасіку одразу — по %d за годину роботи;" % int(G.FILL_CHERV_PER_H),
+		"• покликати характерника, щоб переробив землю, — уперше %d, далі %d, %d і дорожче;" % [int(k[0]), int(k[1]), int(k[2])],
+		"• покликати на ярмарку інших охочих до роботи — %d;" % G.REROLL_COST,
+		"• прийняти ворожку з-за Дніпра — %d, та вона не до кожного йде." % int(G.PLACES["vorozhka"]["cost"]),
+	]
+	return "\n".join(lines)
+
+
 func _goals_sheet() -> void:
 	sheet_box.add_child(_title("Завдання", 36))
 	_goal_card(sheet_box, false)
@@ -832,6 +845,11 @@ func _goals_sheet() -> void:
 		sheet_box.add_child(_label("•  " + G.GOALS[i]["title"], 22, C_MUTED))
 	if G.goal_index == 0:
 		sheet_box.add_child(_label("Поки нічого.", 22, C_MUTED))
+	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_title("На що йдуть червінці", 28))
+	sheet_box.add_child(_live(_label("", 22), func(): return "Зараз у скрині: %d червінців" % G.chervintsi))
+	sheet_box.add_child(_label(_chervintsi_uses(), 20))
+	sheet_box.add_child(_label("Нові червінці дають завдання Сірка, великі справи й деякі події.", 19, C_MUTED))
 	sheet_box.add_child(HSeparator.new())
 	var mus := _button("Музика: " + ("грає" if Snd.music_on else "вимкнена"), func():
 		Snd.set_music(not Snd.music_on)
@@ -990,7 +1008,7 @@ func _map_sheet() -> void:
 			func(): return G.talers < G.HIRE_COST or G.free_housing() <= 0))
 	if G.free_housing() <= 0:
 		sheet_box.add_child(_label("У хаті немає місця. Розбудуй хату.", 20, C_BAD))
-	sheet_box.add_child(_live(_button("Покликати інших · 2 червінці", func(): G.reroll_market()), Callable(), func(): return G.chervintsi < 2))
+	sheet_box.add_child(_live(_button("Покликати інших · %d червінці" % G.REROLL_COST, func(): G.reroll_market()), Callable(), func(): return G.chervintsi < G.REROLL_COST))
 
 	# Ворожка
 	var vz: Dictionary = G.PLACES["vorozhka"]
@@ -1193,7 +1211,7 @@ func _next_popup() -> void:
 	match p["type"]:
 		"intro":
 			show_dialog("Лист від старого Сірка",
-				"[i]Сину, коли читатимеш це, мене вже не буде. Зимівник над Самарою тепер твій. Хата ще стоїть, комора теж, а ставок занедбав я на старість, та й поле заросло.\n\nЗі мною лишилися Остап — рибалка від Бога, його Одарка, що варить так, як ніхто на Самарі, і Петро — наймит, ледачий, але незлий. Бережи їх.\n\nА сам не барися з жінкою. Хутір без господині — то не хутір, а курінь.\n\nВідбудуй хутір, і тебе шануватиме товариство. А що далі — сам побачиш.[/i]\n\n— Сірко",
+				"[i]Сину, коли читатимеш це, мене вже не буде. Зимівник над Самарою тепер твій. Хата ще стоїть, комора теж, а ставок занедбав я на старість, та й поле заросло.\n\nЗі мною лишилися Остап — рибалка від Бога, його Одарка, що варить так, як ніхто на Самарі, і Петро — наймит, ледачий, але незлий. Бережи їх.\n\nА сам не барися з жінкою. Хутір без господині — то не хутір, а курінь.\n\nУ скрині під лавою лежить мій спадок тобі — [b]%d червінців[/b]. Гроші це особливі, на базарі за них хліба не купують. За них можна:\n%s\n\nВитрачай з розумом: нові червінці товариство дає лише за великі справи.\n\nВідбудуй хутір, і тебе шануватиме товариство. А що далі — сам побачиш.[/i]\n\n— Сірко" % [G.START_CHERVINTSI, _chervintsi_uses()],
 				[{"text": "Взятися до роботи", "cb": func(): pass}])
 		"summary":
 			var lines: Array[String] = []

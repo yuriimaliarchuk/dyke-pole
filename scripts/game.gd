@@ -67,7 +67,8 @@ const HIRE_COST := 20
 const KOZAK_COST := 60
 const MARKET_REFRESH_H := 6.0
 const SKIP_MIN_PER_CHERVINETS := 10.0
-const FILL_CHERV_PER_H := 2.0       # наповнити будівлю одразу: червінці за годину виробництва
+const FILL_CHERV_PER_H := 2.0
+const REROLL_COST := 2               # покликати на ярмарку інших охочих       # наповнити будівлю одразу: червінці за годину виробництва
 const FEAST_COST_TALERS := 30
 const FEAST_COST_HONEY := 10
 const FEAST_LAD := 20.0
@@ -1251,9 +1252,9 @@ func _refresh_market() -> void:
 
 
 func reroll_market() -> void:
-	if chervintsi < 2:
+	if chervintsi < REROLL_COST:
 		return
-	chervintsi -= 2
+	chervintsi -= REROLL_COST
 	_refresh_market()
 	changed.emit()
 
