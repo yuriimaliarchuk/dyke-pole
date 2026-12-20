@@ -367,6 +367,7 @@ func _button(text: String, cb: Callable, disabled := false) -> Button:
 	b.disabled = disabled
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, 60)
+	b.pressed.connect(func(): Snd.play("click"))
 	b.pressed.connect(cb)
 	return b
 
@@ -815,6 +816,15 @@ func _goals_sheet() -> void:
 	if G.goal_index == 0:
 		sheet_box.add_child(_label("Поки нічого.", 22, C_MUTED))
 	sheet_box.add_child(HSeparator.new())
+	var mus := _button("Музика: " + ("грає" if Snd.music_on else "вимкнена"), func():
+		Snd.set_music(not Snd.music_on)
+		_refresh())
+	var snd := _button("Звуки: " + ("увімкнені" if Snd.sfx_on else "вимкнені"), func():
+		Snd.set_sfx(not Snd.sfx_on)
+		_refresh())
+	mus.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	snd.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sheet_box.add_child(_row([mus, snd]))
 	sheet_box.add_child(_label("Для тестів: кнопка ×1 угорі пришвидшує час (×10, ×60, ×600), а «Подія» викликає подію на хуторі просто зараз.", 19, C_MUTED))
 	sheet_box.add_child(_button("Почати гру спочатку", func():
 		show_dialog("Почати спочатку?", "Увесь поступ хутора буде втрачено.", [
@@ -1187,6 +1197,7 @@ func _show_customs(eid: int, idx: int) -> void:
 	var e = G.expedition_by_id(eid)
 	if e == null:
 		return
+	Snd.play("event")
 	var cname: String = e["customs"][idx]["name"]
 	var bribe := G.bribe_cost(e)
 	var text := "[color=#6b4a2a]Гонець від валки:[/color]\n\nДорогу перегородив шлагбаум: %s. Митник ходить між возами й рахує мішки.\n\nМито — %d%% товару. Можна сунути йому в руку, а можна звернути з дороги й піти степом, та там неспокійно." % [cname, int(G.DUTY * 100)]
@@ -1201,6 +1212,7 @@ func _show_customs(eid: int, idx: int) -> void:
 
 func _show_event(event_id: String, exp_id: int) -> void:
 	var ev := G.event_by_id(event_id)
+	Snd.play("event")
 	var choices: Array = []
 	for i in ev["choices"].size():
 		var ch: Dictionary = ev["choices"][i]

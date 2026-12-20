@@ -5,6 +5,7 @@ extends Node
 
 signal changed
 signal log_added(text: String)
+signal sfx(name: String)  # звук для autoload Snd
 signal popup_ready          # з'явилась подія чи підсумок, який треба показати
 
 # --- Баланс ---
@@ -400,6 +401,7 @@ func _sim(sec: float) -> void:
 			bd["build_until"] = 0.0
 			_normalize_slots(b)
 			log_msg("Збудовано: %s (рівень %d)." % [B(b)["name"], bd["level"]])
+			sfx.emit("built")
 			changed.emit()
 
 	# Кухня й заготівля
@@ -695,6 +697,7 @@ func _wedding_popup(groom: Dictionary, bride: Dictionary, line: String) -> void:
 	log_msg("Весілля: %s і %s." % [groom["name"], bride["name"]])
 	popups.append({"type": "result", "title": "Весілля на хуторі", "text": txt})
 	popup_ready.emit()
+	sfx.emit("wedding")
 	changed.emit()
 
 
@@ -708,6 +711,7 @@ func _person_gone(p: Dictionary, died: bool) -> void:
 		s["grief_until"] = clock + GRIEF_H * 3600.0
 		lad -= GRIEF_LAD
 		_note_lad("горе в родині", -GRIEF_LAD)
+		sfx.emit("sad")
 		log_msg("[color=#e88b6c]%s у жалобі.[/color]" % s["name"])
 
 
@@ -1065,6 +1069,7 @@ func collect(b: String) -> int:
 	bd["ready"] -= amount
 	res[r] += amount
 	stats["collected"][r] = stats["collected"].get(r, 0) + int(amount)
+	sfx.emit("collect")
 	changed.emit()
 	return int(amount)
 
@@ -1102,6 +1107,7 @@ func start_build(b: String) -> void:
 	bd["build_to"] = bd["level"] + 1
 	bd["build_until"] = clock + build_time(b)
 	log_msg("Почали будувати: %s." % B(b)["name"])
+	sfx.emit("build")
 	changed.emit()
 
 
@@ -1142,6 +1148,7 @@ func feast() -> void:
 	_note_lad("Гуляння", FEAST_LAD)
 	feast_ready_at = clock + FEAST_COOLDOWN_H * 3600.0
 	log_msg("Хутір гуляв до ранку. Лад піднявся.")
+	sfx.emit("wedding")
 	changed.emit()
 
 
@@ -1164,6 +1171,7 @@ func sell(r: String, qty: int) -> void:
 	talers += got
 	stats["earned"] = int(stats["earned"]) + got
 	log_msg("Продано: %s ×%d за %d тал." % [RES[r]["name"], n, got])
+	sfx.emit("coin")
 	changed.emit()
 
 
@@ -1175,6 +1183,7 @@ func buy(r: String, qty: int) -> void:
 		n += 1
 	if n > 0:
 		log_msg("Куплено: %s ×%d." % [RES[r]["name"], n])
+	sfx.emit("coin")
 	changed.emit()
 
 
@@ -1202,6 +1211,7 @@ func hire(i: int) -> void:
 	var p := _add_person(c[i])
 	c.remove_at(i)
 	log_msg("На хутір прийшов %s." % p["name"])
+	sfx.emit("coin")
 	changed.emit()
 
 
@@ -1519,6 +1529,7 @@ func _finish_expedition(e: Dictionary) -> void:
 	stats["expeditions"][e["kind"]] = int(stats["expeditions"].get(e["kind"], 0)) + 1
 	log_msg(title + ".")
 	popups.append({"type": "result", "title": title, "text": "\n".join(lines)})
+	sfx.emit("built")
 	popup_ready.emit()
 	changed.emit()
 
@@ -1735,6 +1746,7 @@ func claim_goal() -> void:
 	vplyv += int(rw.get("vplyv", 0))
 	goal_index += 1
 	log_msg("Завдання виконано: %s." % g["title"])
+	sfx.emit("coin")
 	changed.emit()
 
 
@@ -2144,6 +2156,7 @@ func terraform(c: Vector2i, to: String) -> bool:
 	log_msg(lines[to])
 	popups.append({"type": "result", "title": "Характерник зробив своє", "text": lines[to]})
 	popup_ready.emit()
+	sfx.emit("event")
 	changed.emit()
 	return true
 
@@ -2167,6 +2180,7 @@ func start_clearing(c: Vector2i) -> void:
 	talers -= CLEAR_COST
 	clearing.append({"cell": [c.x, c.y], "until": clock + CLEAR_H * 3600.0})
 	log_msg("Почали корчувати ліс. Буде готово за добу.")
+	sfx.emit("build")
 	changed.emit()
 
 
@@ -2243,6 +2257,7 @@ func place_building(t: String, cell: Vector2i) -> String:
 	buildings[id]["build_to"] = 1
 	buildings[id]["build_until"] = clock + float(BUILD[t]["time_min"][0]) * 60.0
 	log_msg("Почали будувати: %s." % BUILD[t]["name"])
+	sfx.emit("build")
 	changed.emit()
 	return id
 
