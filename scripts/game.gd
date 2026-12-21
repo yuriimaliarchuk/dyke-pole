@@ -374,6 +374,13 @@ func load_game() -> bool:
 	for b in buildings:
 		_normalize_slots(b)
 	popups = []
+	# гонець чекав відповіді, коли гру закрили: бій повертаємо, решту відпускаємо далі
+	for e in expeditions:
+		if e.get("waiting", false):
+			if e["kind"] == "war" and e.get("battle_done", false) and not e.get("fought", false):
+				popups.append({"type": "battle", "exp": int(e["id"]), "enemy": e.get("enemy", "rozizd")})
+			else:
+				e["waiting"] = false
 	# Офлайн-прогрес
 	var away := Time.get_unix_time_from_system() - float(d["saved_real"])
 	if away > 60.0:
@@ -533,6 +540,12 @@ func _sim(sec: float) -> void:
 	for e in expeditions:
 		if e["waiting"]:
 			e["end"] += sec
+			continue
+		if e["kind"] == "war" and not e.get("battle_done", true) and clock >= float(e["battle_at"]):
+			e["battle_done"] = true
+			e["waiting"] = true
+			popups.append({"type": "battle", "exp": e["id"], "enemy": e["enemy"]})
+			popup_ready.emit()
 			continue
 		if not e["event_done"] and clock >= e["event_at"]:
 			e["event_done"] = true
@@ -2644,6 +2657,11 @@ func start_expedition(kind: String, n: int, route: String = "solonyi") -> void:
 	var e := {"id": next_id, "kind": kind, "route": route, "people": ids, "cargo": cargo, "start": clock, "end": clock + dur,
 		"event_at": clock + dur * randf_range(0.35, 0.7), "event_done": randf() > danger,
 		"waiting": false, "mult": 1.0, "deaths": 0, "events": [], "customs": [], "log": []}
+	if kind == "war":
+		e["event_done"] = true
+		e["battle_at"] = clock + dur * randf_range(0.3, 0.6)
+		e["battle_done"] = false
+		e["enemy"] = ENEMY_KINDS.pick_random()
 	if kind == "trade":
 		var cs: Array = place["customs"]
 		for i in cs.size():
@@ -2715,6 +2733,112 @@ func expedition_by_id(eid: int) -> Variant:
 	return null
 
 
+# ================= Бої =================
+
+const BattleSim = preload("res://scripts/battle.gd")
+const ENEMY_KINDS := ["rozizd", "zaloha", "chambul"]
+const VOHON_POWDER := 2          # додатковий порох на кожного для «вогню з рушниць»
+const WOUND_H := 24.0
+const WIN_MULT := 1.4
+const LOSE_MULT := 0.35
+const RETREAT_MULT := 0.5
+const WIN_VPLYV := 10
+
+
+func battle_party(eid: int) -> Array:
+	var e = expedition_by_id(eid)
+	var out: Array = []
+	if e == null:
+		return out
+	for pid in e["people"]:
+		var p = person_by_id(int(pid))
+		if p != null:
+			out.append(p)
+	return out
+
+
+func tactic_reason(eid: int, tac: String) -> String:
+	if tac == "vohon":
+		var need := battle_party(eid).size() * VOHON_POWDER
+		if res["powder"] < need:
+			return "Потрібно ще пороху: %d" % need
+	return ""
+
+
+## Створює бій для походу. Порох за «вогонь» береться одразу.
+func new_battle(eid: int, tac: String) -> Variant:
+	var e = expedition_by_id(eid)
+	if e == null or tactic_reason(eid, tac) != "":
+		return null
+	if tac == "vohon":
+		res["powder"] -= battle_party(eid).size() * VOHON_POWDER
+	var b = BattleSim.new()
+	b.setup(battle_party(eid), e.get("enemy", "rozizd"), tac, war_death_mult() < 1.0)
+	return b
+
+
+## Бій без глядача: той самий розрахунок миттєво.
+func auto_battle(eid: int, tac: String) -> String:
+	var b = new_battle(eid, tac)
+	if b == null:
+		return ""
+	b.run_auto()
+	return finish_battle(eid, b)
+
+
+## Наслідки бою: поранені лежать добу після повернення, загиблі не повертаються.
+func finish_battle(eid: int, b) -> String:
+	var e = expedition_by_id(eid)
+	if e == null:
+		return ""
+	var cas: Dictionary = b.casualties()
+	var en_name: String = BattleSim.ENEMIES[b.enemy]["name"]
+	var lines: Array[String] = []
+	var wounded: Array[String] = []
+	var dead: Array[String] = []
+	for pid in cas["wounded"]:
+		var p = person_by_id(int(pid))
+		if p != null:
+			p["sick_until"] = float(e["end"]) + WOUND_H * 3600.0
+			wounded.append("ти сам" if p["kind"] == "hero" else p["name"])
+	for pid in cas["dead"]:
+		var p = person_by_id(int(pid))
+		if p != null:
+			dead.append(p["name"])
+			e["people"].erase(p["id"])
+			_person_gone(p, true)
+			people.erase(p)
+	e["deaths"] = 0
+	e["fought"] = true
+	if b.won:
+		e["mult"] = float(e["mult"]) * WIN_MULT
+		vplyv += WIN_VPLYV
+		lines.append("Перемога над ворогом: %s. Здобич буде більша, вплив +%d." % [en_name.to_lower(), WIN_VPLYV])
+	elif b.retreated:
+		e["mult"] = float(e["mult"]) * RETREAT_MULT
+		lines.append("Відступили від ворога (%s). Здобичі буде мало." % en_name.to_lower())
+	else:
+		e["mult"] = float(e["mult"]) * LOSE_MULT
+		lines.append("Бій програно (%s). Повертаються майже ні з чим." % en_name.to_lower())
+	lines.append("Ворогів упало: %d з %d." % [int(cas["enemy_down"]), int(cas["enemy_total"])])
+	if not wounded.is_empty():
+		lines.append("Поранені, добу після повернення не працюватимуть: %s." % ", ".join(wounded))
+	if not dead.is_empty():
+		lines.append("[color=#8a2f1f]Полягли: %s. Вічна пам'ять.[/color]" % ", ".join(dead))
+	elif wounded.is_empty():
+		lines.append("Усі цілі.")
+	e["log"].append(lines[0])
+	if not dead.is_empty():
+		e["log"].append("[color=#8a2f1f]Полягли в бою: %s.[/color]" % ", ".join(dead))
+	stats["battles"] = int(stats.get("battles", 0)) + 1
+	if b.won:
+		stats["battles_won"] = int(stats.get("battles_won", 0)) + 1
+	e["waiting"] = false
+	sfx.emit("built" if b.won else "sad")
+	changed.emit()
+	return "\n".join(lines)
+
+
 func party_power(e: Dictionary) -> float:
 	var pw := 0.0
 	for pid in e["people"]:
@@ -2769,9 +2893,10 @@ func _finish_expedition(e: Dictionary) -> void:
 			if "buvalyi" in p["traits"]:
 				safety = 0.5
 		var deaths := int(e["deaths"])
-		for p in party:
-			if p["kind"] != "hero" and randf() < 0.1 * safety * war_death_mult():
-				deaths += 1
+		if not e.get("fought", false):
+			for p in party:
+				if p["kind"] != "hero" and randf() < 0.1 * safety * war_death_mult():
+					deaths += 1
 		deaths = mini(deaths, maxi(0, party.size() - 1))
 		var dead_names: Array[String] = []
 		var victims := party.filter(func(p): return p["kind"] != "hero")
@@ -2785,8 +2910,12 @@ func _finish_expedition(e: Dictionary) -> void:
 		var vp: int = WAR_VPLYV_PER * e["people"].size()
 		talers += got
 		vplyv += vp
+		for l in e.get("log", []):
+			lines.append(l)
 		lines.append("Здобич: [b]%d талерів[/b], вплив +%d." % [got, vp])
-		if dead_names.is_empty():
+		if e.get("fought", false) and dead_names.is_empty():
+			pass
+		elif dead_names.is_empty():
 			lines.append("Усі повернулися живими.")
 		else:
 			lines.append("[color=#8a2f1f]Не повернулися: %s. Вічна пам'ять.[/color]" % ", ".join(dead_names))

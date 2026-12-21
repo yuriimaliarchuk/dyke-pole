@@ -120,7 +120,9 @@ func _ready() -> void:
 		for p in G.popups:
 			if p["type"] == "event":
 				print("     подія в поході: ", p["event"], " -> ", G.resolve(p["event"], 0, int(p.get("exp", -1))).left(60))
-		G.popups = G.popups.filter(func(p): return p["type"] != "event")
+			if p["type"] == "battle":
+				print("     бій (%s): " % p["enemy"], G.auto_battle(int(p["exp"]), "zasidka").replace("\n", " | ").left(140))
+		G.popups = G.popups.filter(func(p): return p["type"] != "event" and p["type"] != "battle")
 		guard += 1
 	_check(G.stats["expeditions"]["war"] == 1, "похід завершено, людей %d -> %d, вплив %d" % [before, G.people.size(), G.vplyv])
 	for p in G.popups:
@@ -626,5 +628,98 @@ func _ready() -> void:
 		if tx["choices"].size() != 2 or G.resolve_pevent(pid, "a") == "" or G.resolve_pevent(pid, "b") == "":
 			all_ok = false
 	_check(all_ok, "усі 7 подій ради мають два рішення з наслідками")
+	_battle_tests()
 	G.reset_save()
 	get_tree().quit()
+
+
+func _battle_tests() -> void:
+	G.reset_save(); G.popups.clear(); _start_kitchen()
+	var BS = load("res://scripts/battle.gd")
+	# баланс: табір проти кінноти, засідка й удар проти залоги, наймити слабші за козаків
+	var mk := func(kinds: Array) -> Array:
+		var out: Array = []
+		for i in kinds.size():
+			out.append({"id": i, "kind": kinds[i], "traits": [], "name": "x"})
+		return out
+	var rate := func(party: Array, enemy: String, tac: String, n: int) -> float:
+		var w := 0
+		for i in n:
+			var bs = BS.new()
+			bs.setup(party, enemy, tac, false)
+			bs.run_auto()
+			if bs.won: w += 1
+		return float(w) / n
+	var koz: Array = mk.call(["kozak", "kozak", "hero"])
+	var nai: Array = mk.call(["naimyt", "naimyt", "hero"])
+	var t_r: float = rate.call(koz, "rozizd", "tabor", 80)
+	var t_z: float = rate.call(koz, "zaloha", "tabor", 80)
+	var l_z: float = rate.call(koz, "zaloha", "lob", 80)
+	var n_z: float = rate.call(nai, "zaloha", "lob", 80)
+	_check(t_r > 0.5, "табір з возів тримає роз'їзд: %d%%" % int(t_r * 100))
+	_check(t_z < 0.2 and l_z > 0.4, "проти залоги табір марний (%d%%), удар у лоб — ні (%d%%)" % [int(t_z * 100), int(l_z * 100)])
+	_check(n_z < l_z, "наймити б'ються гірше за козаків: %d%% < %d%%" % [int(n_z * 100), int(l_z * 100)])
+	# господар не гине, відступ береже людей
+	var hero_dead := false
+	var dead_lob := 0
+	var dead_ret := 0
+	for i in 150:
+		var b1 = BS.new(); b1.setup(koz, "chambul", "lob", false); b1.run_auto()
+		var c1: Dictionary = b1.casualties()
+		if 2 in c1["dead"]: hero_dead = true
+		dead_lob += c1["dead"].size()
+		var b2 = BS.new(); b2.setup(koz, "chambul", "lob", false)
+		for k in 120: b2.step(0.1)
+		b2.retreat()
+		dead_ret += b2.casualties()["dead"].size()
+	_check(not hero_dead, "господар у бою лише поранений, не гине")
+	_check(dead_ret < dead_lob, "відступ коштує менше життів: %d < %d" % [dead_ret, dead_lob])
+	var bv = BS.new(); bv.setup(koz, "zaloha", "vohon", false)
+	var a0 := 0
+	for u in bv.alive(0): a0 += int(u["ammo"])
+	bv.volley()
+	var a1 := 0
+	for u in bv.alive(0): a1 += int(u["ammo"])
+	_check(a1 == a0 - 3 and not bv.can_volley(), "залп: кожен витратив заряд, далі перезарядка")
+	# похід з боєм від початку до кінця
+	G.talers += 500
+	G.call_kozak(); G.call_kozak(); G.call_kozak()
+	for p in G.people: G.assign(int(p["id"]), "")
+	G.res["powder"] = 40; G.res["pryp"] = 400; G.vplyv = 500
+	G.goal_index = 99
+	_check(G.expedition_reason("war", 3) == "", "похід можна почати: %s" % G.expedition_reason("war", 3))
+	G.start_expedition("war", 3)
+	var e: Dictionary = G.expeditions[0]
+	_check(e.has("enemy") and not e["battle_done"], "у поході чекає бій: %s" % e.get("enemy", "?"))
+	var guard := 0
+	while G.popups.filter(func(p): return p["type"] == "battle").is_empty() and guard < 200:
+		G.advance(600); guard += 1
+	var bp: Array = G.popups.filter(func(p): return p["type"] == "battle")
+	_check(bp.size() == 1 and e["waiting"], "гонець приніс звістку про бій, загін чекає")
+	var end0: float = e["end"]
+	G.advance(3600)
+	_check(float(e["end"]) >= end0 + 3599.0, "поки думаєш — похід стоїть")
+	# закрили гру посеред бою — після завантаження гонець знову тут
+	G.save_game(); G.popups.clear()
+	G.load_game()
+	_check(G.popups.filter(func(p): return p["type"] == "battle").size() == 1, "після перезапуску бій не загубився")
+	e = G.expeditions[0]
+	var pw0: float = G.res["powder"]
+	_check(G.tactic_reason(int(e["id"]), "vohon") == "", "на вогонь пороху вистачає")
+	var b = G.new_battle(int(e["id"]), "vohon")
+	_check(G.res["powder"] == pw0 - 6, "вогонь з рушниць бере ще 6 пороху")
+	b.run_auto()
+	var won: bool = b.won
+	var m0: float = e["mult"]
+	var txt := G.finish_battle(int(e["id"]), b)
+	_check(txt != "" and not e["waiting"] and e["fought"], "бій завершено: " + txt.replace("\n", " | ").left(120))
+	_check((float(e["mult"]) > m0) == won, "здобич залежить від бою: ×%.2f" % float(e["mult"]))
+	var wounded := G.people.filter(func(p): return float(p.get("sick_until", 0.0)) > G.clock)
+	G.popups.clear()
+	guard = 0
+	while not G.expeditions.is_empty() and guard < 200:
+		G.advance(1800); guard += 1
+	var res_p: Array = G.popups.filter(func(p): return p["type"] == "result" and String(p["title"]).begins_with("Загін"))
+	_check(res_p.size() == 1 and int(G.stats.get("battles", 0)) == 1, "загін повернувся, бій у звіті: " + (res_p[0]["text"].replace("\n", " | ").left(140) if res_p.size() > 0 else "-"))
+	if not wounded.is_empty():
+		_check(G.is_sick(wounded[0]), "поранений %s ще лежить після повернення" % wounded[0]["name"])

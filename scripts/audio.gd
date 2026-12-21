@@ -3,10 +3,10 @@ extends Node
 ## Налаштування (музика/звуки увімк.) зберігаються окремо від сейву гри.
 
 const MUSIC := ["music_khutir", "music_duma"]
-const SFX := ["click", "collect", "coin", "build", "built", "event", "wedding", "sad"]
+const SFX := ["click", "collect", "coin", "build", "built", "event", "wedding", "sad", "shot", "clash", "battle"]
 const MUSIC_DB := -9.0
 const SFX_DB := {"click": -14.0, "collect": -6.0, "coin": -8.0, "build": -6.0, "built": -4.0,
-	"event": -4.0, "wedding": -4.0, "sad": -4.0}
+	"event": -4.0, "wedding": -4.0, "sad": -4.0, "shot": -10.0, "clash": -14.0, "battle": -4.0}
 const SETTINGS := "user://settings.cfg"
 
 var music_on := true
@@ -61,7 +61,7 @@ func play(name: String) -> void:
 		if not pl.playing:
 			pl.stream = _streams[name]
 			pl.volume_db = SFX_DB.get(name, -6.0)
-			pl.pitch_scale = randf_range(0.97, 1.03) if name in ["click", "collect", "coin", "build"] else 1.0
+			pl.pitch_scale = randf_range(0.97, 1.03) if name in ["click", "collect", "coin", "build"] else (randf_range(0.8, 1.2) if name in ["shot", "clash"] else 1.0)
 			pl.play()
 			return
 

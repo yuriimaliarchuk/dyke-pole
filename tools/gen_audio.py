@@ -261,7 +261,43 @@ def sfx_all():
                              for i, n in enumerate([4, 3, 2, 0])], 3.2), 0.4), peak=0.6)
 
 
+def battle_sfx():
+    rng = np.random.default_rng(3)
+
+    def noise_burst(dur, decay, lp=0.0, amp=1.0):
+        n = int(SR * dur)
+        x = rng.standard_normal(n)
+        if lp > 0:
+            for i in range(1, n):
+                x[i] = x[i - 1] * lp + x[i] * (1 - lp)
+        t = np.arange(n) / SR
+        return x * np.exp(-t * decay) * amp
+
+    # постріл: тріск + глухий бух + луна степом
+    shot = noise_burst(0.9, 9.0, 0.0, 0.7)
+    shot[: int(SR * 0.5)] += noise_burst(0.5, 14.0, 0.92, 2.2)
+    shot += np.concatenate([frame_drum(0.6, low=48, dur=0.6), np.zeros(int(SR * 0.3))])[: len(shot)]
+    save("shot", reverb(shot, 0.35, 1.4), peak=0.55)
+    # брязкіт шабель: короткі металеві дзвони
+    n = int(SR * 0.5)
+    t = np.arange(n) / SR
+    clang = np.zeros(n)
+    for f, a in [(2150, 1.0), (3320, 0.6), (4790, 0.4), (1270, 0.5)]:
+        clang += np.sin(2 * np.pi * f * t) * np.exp(-t * 12) * a
+    clang[: int(SR * 0.02)] += rng.standard_normal(int(SR * 0.02)) * 0.8
+    save("clash", reverb(clang, 0.2, 0.8), peak=0.4)
+    # бойовий барабан перед боєм
+    def seq(parts, length):
+        b = np.zeros(int(SR * length))
+        for sig, at in parts:
+            mix_in(b, sig, at)
+        return b
+    save("battle", reverb(seq([(frame_drum(1.0, low=52, dur=0.7), i * 0.32) for i in range(6)] +
+                               [(frame_drum(1.0, low=45, dur=1.2), 2.0), (drone(hz(40), 2.4, 0.4), 0.6)], 3.4), 0.3), peak=0.75)
+
+
 if __name__ == "__main__":
     save("music_khutir", track_khutir(), peak=0.8)
     save("music_duma", track_duma(), peak=0.8)
     sfx_all()
+    battle_sfx()

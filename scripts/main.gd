@@ -54,6 +54,12 @@ var dlg_scroll: ScrollContainer
 var dlg_inner: VBoxContainer
 var dlg_close: Button
 var _dlg_dismissable := false
+var _battle_ui: Control = null
+var _battle_view = null
+var _battle_eid := -1
+var _battle_btns := {}
+var _battle_status: Label
+var _battle_log: Label
 var _scrolls: Array = []          # прокрутки, які можна тягнути мишею
 var _drag_scroll: ScrollContainer
 var _drag_from := Vector2.ZERO
@@ -113,6 +119,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_battle_ui()
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		toast.modulate.a = clampf(_toast_t / 0.4, 0.0, 1.0)
@@ -1802,7 +1809,7 @@ func _hide_dialog() -> void:
 
 
 func _next_popup() -> void:
-	if dlg.visible or G.popups.is_empty():
+	if dlg.visible or G.popups.is_empty() or _battle_ui != null:
 		return
 	var p: Dictionary = G.popups.pop_front()
 	match p["type"]:
@@ -1823,12 +1830,136 @@ func _next_popup() -> void:
 			_show_event(p["event"], int(p.get("exp", -1)))
 		"customs":
 			_show_customs(int(p["exp"]), int(p["idx"]))
+		"battle":
+			_show_battle_choice(int(p["exp"]))
 		"appoint":
 			_appoint_next()
 		"pevent":
 			_show_pevent(String(p["id"]))
 		"choose_post":
 			_choose_post()
+
+
+# ================= Бій =================
+
+const BattleSim = preload("res://scripts/battle.gd")
+const BattleView = preload("res://scripts/battle_view.gd")
+const ENEMY_INTRO := {
+	"rozizd": "Загін наздогнав татарський роз'їзд! Вершники кружляють довкола, вже беруться за луки.",
+	"zaloha": "На шляху турецька залога. Яничари стали в ряд, рушниці напоготові.",
+	"chambul": "Із-за кургану вилетів ногайський чамбул. Їх багато, як гав, і всі на конях.",
+}
+
+
+func _show_battle_choice(eid: int) -> void:
+	var e = G.expedition_by_id(eid)
+	if e == null:
+		return
+	Snd.play("battle")
+	var en: Dictionary = BattleSim.ENEMIES[e["enemy"]]
+	var party := G.battle_party(eid)
+	var names: Array[String] = []
+	for p in party:
+		names.append("ти сам" if p["kind"] == "hero" else p["name"])
+	var text := "[color=#6b4a2a]Гонець від загону:[/color]\n\n%s\n\n[b]%s.[/b] %s\n\nНаших %d: %s. Як бити?" % [
+		ENEMY_INTRO[e["enemy"]], en["name"], en["desc"], party.size(), ", ".join(names)]
+	var choices: Array = []
+	for tac in ["tabor", "zasidka", "lob", "vohon"]:
+		var tt: String = tac
+		var why := G.tactic_reason(eid, tac)
+		var td: Dictionary = BattleSim.TACTICS[tac]
+		var t := "%s — %s" % [td["name"], td["desc"]]
+		if why != "":
+			t += "\n" + why
+		choices.append({"text": t, "disabled": why != "", "cb": func(): _open_battle(eid, tt)})
+	show_dialog("Бій!", text, choices)
+
+
+func _open_battle(eid: int, tac: String) -> void:
+	var b = G.new_battle(eid, tac)
+	if b == null:
+		return
+	_battle_eid = eid
+	_battle_ui = Control.new()
+	_battle_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_battle_ui.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_battle_ui)
+	var bg := ColorRect.new()
+	bg.color = C_BG
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_battle_ui.add_child(bg)
+	var v := VBoxContainer.new()
+	v.position = Vector2(20, 12)
+	v.size = Vector2(W - 40, H - 24)
+	v.add_theme_constant_override("separation", 8)
+	_battle_ui.add_child(v)
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	var ttl := _title("%s · %s" % [BattleSim.ENEMIES[b.enemy]["name"], BattleSim.TACTICS[tac]["name"]], 28)
+	ttl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	ttl.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	head.add_child(ttl)
+	_battle_status = _label("", 22, C_TEXT, false)
+	_battle_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_battle_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	head.add_child(_battle_status)
+	_battle_log = _label("", 20, C_MUTED, false)
+	v.add_child(_battle_log)
+	var frame := PanelContainer.new()
+	frame.add_theme_stylebox_override("panel", _style(Color("#c9b57c"), Color("#7a5a30"), 8, 0, 0, 3))
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.clip_contents = true
+	v.add_child(frame)
+	_battle_view = BattleView.new()
+	_battle_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_child(_battle_view)
+	_battle_view.start(b)
+	_battle_view.finished.connect(_close_battle)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	v.add_child(row)
+	_battle_btns = {
+		"volley": _button("Залп!", func(): b.volley()),
+		"hold": _button("Тримати стрій", func(): b.hold()),
+		"retreat": _button("Відступ", func(): b.retreat()),
+		"skip": _button("Бій без мене", func():
+			b.run_auto()
+			_close_battle()),
+	}
+	for k in _battle_btns:
+		var bt: Button = _battle_btns[k]
+		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(bt)
+	_update_battle_ui()
+
+
+func _update_battle_ui() -> void:
+	if _battle_ui == null or _battle_view == null:
+		return
+	var b = _battle_view.sim
+	_battle_status.text = "Наші: %d з %d   ·   Вороги: %d з %d" % [b.alive(0).size(), b.total(0), b.alive(1).size(), b.total(1)]
+	_battle_log.text = b.log[-1] if not b.log.is_empty() else "Бій почався."
+	var ammo := 0
+	for u in b.alive(0):
+		ammo += int(u["ammo"])
+	_battle_btns["volley"].text = "Залп! (зарядів %d)" % ammo if b.volley_cd <= 0.0 else "Перезаряджають… %d" % ceili(b.volley_cd)
+	_battle_btns["volley"].disabled = b.done or not b.can_volley()
+	_battle_btns["hold"].text = "Тримати стрій" if b.can_hold() else ("Тримають стрій" if b.t < b.hold_until else "Тримати стрій · %d" % ceili(b.hold_cd))
+	_battle_btns["hold"].disabled = b.done or not b.can_hold()
+	_battle_btns["retreat"].disabled = b.done
+	_battle_btns["skip"].disabled = b.done
+
+
+func _close_battle() -> void:
+	if _battle_ui == null:
+		return
+	var b = _battle_view.sim
+	var eid := _battle_eid
+	_battle_ui.queue_free()
+	_battle_ui = null
+	_battle_view = null
+	var text := G.finish_battle(eid, b)
+	show_dialog("Перемога!" if b.won else ("Відступ" if b.retreated else "Поразка"), text, [{"text": "Далі", "cb": func(): pass}])
 
 
 func _show_customs(eid: int, idx: int) -> void:
