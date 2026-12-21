@@ -629,6 +629,7 @@ func _ready() -> void:
 			all_ok = false
 	_check(all_ok, "усі 7 подій ради мають два рішення з наслідками")
 	_battle_tests()
+	_dev_tests()
 	G.reset_save()
 	get_tree().quit()
 
@@ -723,3 +724,17 @@ func _battle_tests() -> void:
 	_check(res_p.size() == 1 and int(G.stats.get("battles", 0)) == 1, "загін повернувся, бій у звіті: " + (res_p[0]["text"].replace("\n", " | ").left(140) if res_p.size() > 0 else "-"))
 	if not wounded.is_empty():
 		_check(G.is_sick(wounded[0]), "поранений %s ще лежить після повернення" % wounded[0]["name"])
+
+
+func _dev_tests() -> void:
+	G.reset_save(); G.popups.clear(); _start_kitchen()
+	var t0 := G.talers
+	var c0 := G.chervintsi
+	G.dev_add("talers", 1000); G.dev_add("chervintsi", 100)
+	_check(G.talers == t0 + 1000 and G.chervintsi == c0 + 100, "меню «Тест»: +1000 тал. і +100 червінців")
+	G.dev_fill_storage()
+	_check(int(G.res["wood"]) >= G.storage(), "меню «Тест»: повна комора")
+	var tb = G.dev_battle("rozizd", "tabor")
+	var n_before := G.people.size()
+	tb.run_auto()
+	_check(tb.done and G.people.size() == n_before and tb.total(0) == G.dev_battle_party().size(), "тренувальний бій без наслідків, бійців %d" % tb.total(0))
