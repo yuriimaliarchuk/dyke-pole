@@ -11,8 +11,10 @@ func _build(t: String) -> void:
 	G.res["wood"] = maxf(G.res["wood"], 300.0)
 	var b := G.first_of(t)
 	if b != "" and G.buildings[b]["level"] == 0:
+		G.talers = maxi(G.talers, G.build_cost(b))
 		G.start_build(b)
 		return
+	G.talers = maxi(G.talers, int(G.BUILD[t]["cost"][0]))
 	for y in G.GRID.y:
 		for x in G.GRID.x:
 			if G.place_reason(t, Vector2i(x, y)) == "":
@@ -576,5 +578,53 @@ func _ready() -> void:
 	_check(G.buy_post_reason("osavul").ends_with("посадами не торгує"), "чесний посад не продає")
 	G.save_game(); G.load_game()
 	_check(G.has_post("pysar") and G.npcs.size() == 12 and G.honor >= 0.0, "рада зберігається")
+	# лихо: знаки, біди, каплиця
+	G.reset_save(); G.popups.clear(); _start_kitchen()
+	_check(G.lyho == 0.0 and G.lyho_signs().is_empty(), "на старті лиха нема")
+	G.add_lyho(65)
+	_check(G.lyho_signs().size() == 3 and G.honey_mult() < 1.0 and G.lyho_lad() < 0.0, "лихо 65: вороння, собаки й мед, туман")
+	var lx_ok := false
+	for le in G.lad_explain():
+		if String(le[0]).begins_with("над хатою"): lx_ok = true
+	_check(lx_ok, "знаки видно в поясненні ладу")
+	var mis := 0
+	for i in 200:
+		G.lyho = 90.0
+		G.popups.clear()
+		G._misfortune()
+		if G.lyho < 90.0: mis += 1
+	_check(mis == 200, "біда трапляється й трохи розряджає лихо")
+	var w_sick = G.people[1]
+	w_sick["sick_until"] = G.clock + 3600.0
+	_check(G.work_mult(w_sick, S("stavok")) == 0.0, "хворий не працює")
+	w_sick["sick_until"] = 0.0
+	G.lyho = 40.0
+	G.talers = 999; G.res["wood"] = 999
+	_build("kaplytsia"); G.advance(21 * 60)
+	_check(G.max_level("kaplytsia") == 1, "каплицю збудовано")
+	var l0 := G.lyho
+	G.flags["raw_notice"] = true
+	G.res["fish"] = 300
+	G.advance(3600 * 24 * 3)
+	_check(G.lyho <= l0 - 3 * (G.LYHO_DECAY_DAY + G.KAPLYTSIA_DECAY_DAY) + 0.01 or G.lyho < l0 - 5.0, "каплиця розвіює лихо: %.1f -> %.1f" % [l0, G.lyho])
+	G.lyho = 0.0
+	var kg := G.event_by_id("kurgan")
+	G.apply_effects({"lyho": 20})
+	_check(G.lyho == 20.0, "курган додає лиха (приховано)")
+	# події ради між виборами
+	G.kosh_party = "moskva"
+	_check("garnizon" in G.pevent_pool(), "московський кошовий — гарнізон у пулі подій")
+	var t0 := G.talers
+	G.resolve_pevent("garnizon", "a")
+	_check(G.talers == t0 - 60, "пустив гарнізон: −60 тал.")
+	var hb2 := G.honor
+	G.resolve_pevent("khan", "b")
+	_check(G.honor > hb2, "повернув ханські дарунки — честь вища")
+	var all_ok := true
+	for pid in ["garnizon", "posolstvo", "khan", "donos", "sud", "skarga", "rada_starshyn"]:
+		var tx := G.pevent_text(pid)
+		if tx["choices"].size() != 2 or G.resolve_pevent(pid, "a") == "" or G.resolve_pevent(pid, "b") == "":
+			all_ok = false
+	_check(all_ok, "усі 7 подій ради мають два рішення з наслідками")
 	G.reset_save()
 	get_tree().quit()

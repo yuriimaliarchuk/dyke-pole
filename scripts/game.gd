@@ -942,6 +942,8 @@ func slot_for(p: Dictionary, b: String) -> String:
 
 ## Основні місця — постійні працівники: лише риси. Додаткові — повинність: риси × настрій × утома.
 func work_mult(p: Dictionary, b: String) -> float:
+	if is_sick(p):
+		return 0.0
 	if slot_for(p, b) == "base":
 		return trait_mult(p, b) * family_mult(p)
 	return trait_mult(p, b) * mood_mult(p) * fatigue_mult(p, b) * family_mult(p)
@@ -1044,6 +1046,7 @@ func lad_target() -> float:
 		t += float(RECIPES[diet]["lad"])
 	t += minf(COUPLE_LAD * couples_home(), COUPLE_LAD_MAX)
 	t += politics_lad()
+	t += lyho_lad()
 	return minf(t, 95.0)
 
 
@@ -1145,7 +1148,8 @@ func building_rate(b: String) -> float:
 	for p in workers(b):
 		r += base * work_mult(p, b)
 	var fm := forest_mult(b) if B(b).get("terrain", "") == "near_forest" else 1.0
-	return r * LEVEL_MULT[bd["level"] - 1] * lad_mult() * season_mult(b) * diet_mult() * fm
+	var hm := honey_mult() if B(b).get("produces", "") == "honey" else 1.0
+	return r * LEVEL_MULT[bd["level"] - 1] * lad_mult() * season_mult(b) * diet_mult() * fm * hm
 
 
 func ready_cap(b: String) -> float:
@@ -1636,8 +1640,10 @@ func _tick_politics(h: float) -> void:
 
 
 func _daily_politics() -> void:
+	_daily_lyho()
+	_maybe_pevent()
 	if kosh_party == "moskva":
-		lyho += 1.0
+		add_lyho(1.0)
 	if has_post("skarb"):
 		talers += 20
 	if has_post("pysar"):
@@ -2216,6 +2222,286 @@ func issue_decree(id: String) -> void:
 	changed.emit()
 
 
+# ================= Лихо: знаки, біди, каплиця =================
+# Лихо — приховане число. Гра ніколи не називає його прямо: гравець бачить лише знаки.
+
+const LYHO_DECAY_DAY := 0.5          # само поволі розвіюється
+const KAPLYTSIA_DECAY_DAY := 2.0     # за кожен рівень каплиці
+const LYHO_SIGNS := [20.0, 40.0, 60.0]
+const MISFORTUNE_DROP := 15.0
+const SICK_H := 24.0
+
+
+func lyho_level() -> int:
+	var n := 0
+	for t in LYHO_SIGNS:
+		if lyho >= t:
+			n += 1
+	return n
+
+
+func add_lyho(v: float) -> void:
+	lyho = clampf(lyho + v, 0.0, 100.0)
+
+
+## Що гравець помічає на хуторі (двозначно, без слова «лихо»).
+func lyho_signs() -> Array[String]:
+	var out: Array[String] = []
+	if lyho >= LYHO_SIGNS[0]:
+		out.append("над хатою кружляє вороння")
+	if lyho >= LYHO_SIGNS[1]:
+		out.append("ночами виють собаки, а мед гірчить")
+	if lyho >= LYHO_SIGNS[2]:
+		out.append("над хутором стелиться туман, люди погано сплять")
+	return out
+
+
+func honey_mult() -> float:
+	return 0.85 if lyho >= LYHO_SIGNS[1] else 1.0
+
+
+func lyho_lad() -> float:
+	return -4.0 if lyho >= LYHO_SIGNS[2] else 0.0
+
+
+func is_sick(p: Dictionary) -> bool:
+	return clock < float(p.get("sick_until", 0.0))
+
+
+func _daily_lyho() -> void:
+	var kap := max_level("kaplytsia")
+	add_lyho(-(LYHO_DECAY_DAY + KAPLYTSIA_DECAY_DAY * kap))
+	if lyho >= LYHO_SIGNS[1] and randf() < 0.5:
+		log_msg("[color=#9a8a7a]Уночі знову вили собаки.[/color]")
+	# біда: що більше лиха, то частіше
+	if randf() < lyho / 300.0:
+		_misfortune()
+
+
+const MISFORTUNES := ["fire", "sick", "hail", "murrain", "theft"]
+
+
+func _misfortune() -> void:
+	var pool: Array = MISFORTUNES.duplicate()
+	if max_level("koshara") < 1:
+		pool.erase("murrain")
+	if max_level("pole") < 1:
+		pool.erase("hail")
+	var kind: String = pool[randi() % pool.size()]
+	var title := ""
+	var text := ""
+	match kind:
+		"fire":
+			var lost := floorf(res["wood"] * 0.4)
+			res["wood"] -= lost
+			title = "Пожежа"
+			text = "Серед ночі зайнялася клуня. Погасили, та дерева згоріло %d. Звідки взявся вогонь — ніхто не знає." % int(lost)
+		"sick":
+			var home := people.filter(func(p): return not p["away"])
+			if home.is_empty():
+				return
+			var p: Dictionary = home[randi() % home.size()]
+			var h := SICK_H * (0.5 if has_healer() else 1.0)
+			p["sick_until"] = clock + h * 3600.0
+			title = "Хвороба"
+			text = "%s злягла: жар, марить уві сні. Добу-дві не працюватиме.%s" % [p["name"], " Знахарка вже поралася біля неї." if has_healer() else ""]
+		"hail":
+			var lost2 := floorf(res["grain"] * 0.5)
+			res["grain"] -= lost2
+			title = "Град"
+			text = "Посеред ясного дня вдарив град завбільшки з горіх. Зерна пропало %d." % int(lost2)
+		"murrain":
+			var lost3 := floorf(res["wool"] * 0.5)
+			res["wool"] -= lost3
+			title = "Падіж"
+			text = "Вівці в кошарі стали як неживі. Кількох не вберегли. Вовни менше на %d." % int(lost3)
+		"theft":
+			var lost4 := mini(talers, 20 + randi() % 40)
+			talers -= lost4
+			title = "Пропажа"
+			text = "Зранку скриня відчинена, а %d талерів нема. Замок цілий." % lost4
+	add_lyho(-MISFORTUNE_DROP)
+	log_msg("[color=#e88b6c]%s.[/color]" % title)
+	sfx.emit("sad")
+	popups.append({"type": "result", "title": title, "text": text})
+	popup_ready.emit()
+	changed.emit()
+
+
+## Ворожка (якщо прийнята) натякає, але прямо не каже.
+func lyho_hint() -> String:
+	if lyho >= 60.0:
+		return "Ворожка довго мовчить, а тоді шепоче: «Над твоїм хутором чорна хмара. Не я її кликала»."
+	if lyho >= 30.0:
+		return "Ворожка хмуриться: «Щось важке ходить довкола твоєї хати»."
+	if lyho >= 10.0:
+		return "Ворожка знизує плечима: «Тихо поки. Та й тиша буває різна»."
+	return "Ворожка усміхається: «Чисто в тебе. Бережи»."
+
+
+# ================= Події ради між виборами =================
+
+const PEVENT_CHANCE_DAY := 0.3
+
+
+func _maybe_pevent() -> void:
+	if randf() > PEVENT_CHANCE_DAY:
+		return
+	for p in popups:
+		if p["type"] == "pevent":
+			return
+	var pool := pevent_pool()
+	if pool.is_empty():
+		return
+	popups.append({"type": "pevent", "id": pool[randi() % pool.size()]})
+	popup_ready.emit()
+
+
+## Які події ради можливі зараз — залежить від кошового, посад і ставлення старшин.
+func pevent_pool() -> Array:
+	var out: Array = []
+	var kosh = npc_by_id(posts.get("kosh", ""))
+	if kosh_party == "moskva":
+		out.append("garnizon")
+	if kosh_party == "korona" or randf() < 0.3:
+		out.append("posolstvo")
+	if kosh_party == "porta" or randf() < 0.3:
+		out.append("khan")
+	var pysar = npc_by_id(posts.get("pysar", ""))
+	if pysar != null:
+		out.append("donos")
+	var suddia = npc_by_id(posts.get("suddia", ""))
+	if suddia != null and int(suddia["rel"]) <= -20:
+		out.append("sud")
+	for k in kurens:
+		if k.get("grudge", false):
+			out.append("skarga")
+			break
+	if not player_posts().is_empty() and kosh != null:
+		out.append("rada_starshyn")
+	return out
+
+
+func pevent_text(id: String) -> Dictionary:
+	var kosh = npc_by_id(posts.get("kosh", ""))
+	var kn: String = kosh["name"] if kosh != null else "кошовий"
+	match id:
+		"garnizon":
+			return {"title": "Московський гарнізон", "text": "Кошовий пустив на Січ московських стрільців «для охорони». Тепер вони ходять по хуторах і просять постою. До тебе теж прийшли.",
+				"choices": [["Пустити на постій (−60 тал.)", "a"], ["Не пустити", "b"]]}
+		"posolstvo":
+			return {"title": "Коронне посольство", "text": "Через твої землі їде коронне посольство. Просять меду й ночівлі, обіцяють заплатити сріблом.",
+				"choices": [["Прийняти (−10 меду)", "a"], ["Відмовити", "b"]]}
+		"khan":
+			return {"title": "Ханські дарунки", "text": "Ханські люди привезли тобі дарунки: шовк і срібло. Кажуть, хан любить мати друзів серед козаків.",
+				"choices": [["Прийняти", "a"], ["Повернути з поклоном", "b"]]}
+		"donos":
+			var pysar: Dictionary = npc_by_id(posts["pysar"])
+			return {"title": "Донос на писаря", "text": "Хтось підкинув тобі папір: писар %s нібито листується з чужими. Правда це чи ні — не знати." % pysar["name"],
+				"choices": [["Передати кошовому", "a"], ["Спалити", "b"]]}
+		"sud":
+			var sud: Dictionary = npc_by_id(posts["suddia"])
+			return {"title": "Суддя проти тебе", "text": "Військовий суддя %s не любить тебе й прислав виклик: сусіди нібито скаржаться на твої межі." % sud["name"],
+				"choices": [["Заплатити й забути (−50 тал.)", "a"], ["Судитися", "b"]]}
+		"skarga":
+			return {"title": "Скарга куреня", "text": "Отаман куреня, якому ти обіцяв посаду, ходить по Січі й розповідає всім, чого варте твоє слово.",
+				"choices": [["Перепросити й обдарувати (−60 тал.)", "a"], ["Не зважати", "b"]]}
+		"rada_starshyn":
+			return {"title": "Рада старшин", "text": "%s скликав старшину й хоче нового податку з куренів. Ти на посаді, тож твоє слово важить." % kn,
+				"choices": [["Підтримати кошового", "a"], ["Виступити проти", "b"]]}
+	return {"title": "", "text": "", "choices": []}
+
+
+func resolve_pevent(id: String, ch: String) -> String:
+	var kosh = npc_by_id(posts.get("kosh", ""))
+	var out := ""
+	match id + ch:
+		"garnizona":
+			talers = maxi(0, talers - 60)
+			add_lyho(5)
+			out = "Стрільці пожили, поїли, попили й пішли. Після них у хаті щось не так, наче чужий дух лишився."
+		"garnizonb":
+			_honor(5, "не пустив московських стрільців")
+			vplyv = maxi(0, vplyv - 10)
+			if kosh != null:
+				kosh["rel"] = int(kosh["rel"]) - 20
+			out = "Стрільці погрозили й поїхали. Кошовий цього не забуде, а товариство — тим паче."
+		"posolstvoa":
+			res["honey"] = maxf(0.0, res["honey"] - 10)
+			talers += 80
+			for k in kurens:
+				if k["party"] == "korona":
+					k["strength"] = mini(100, int(k["strength"]) + 5)
+			out = "Посли розплатилися щедро: 80 талерів. Прокоронні курені про це вже знають."
+		"posolstvob":
+			out = "Посольство поїхало далі. Ніхто нічого не втратив, ніхто нічого не здобув."
+		"khana":
+			talers += 60
+			_honor(-5, "узяв ханські дарунки")
+			for k in kurens:
+				if k["party"] == "porta":
+					k["strength"] = mini(100, int(k["strength"]) + 5)
+			out = "Срібло лягло в скриню. Дехто на Січі косо дивиться: козак, що бере від хана."
+		"khanb":
+			_honor(5, "повернув ханські дарунки")
+			out = "Ханські люди поїхали ображені. Товариство тебе поважає."
+		"donosa":
+			var pysar: Dictionary = npc_by_id(posts["pysar"])
+			pysar["rel"] = int(pysar["rel"]) - 30
+			if kosh != null:
+				kosh["rel"] = int(kosh["rel"]) + 10
+			if randf() < 0.5:
+				posts["pysar"] = _npc_of_party(kosh_party, posts.values())
+				out = "Кошовий перевірив — і прогнав %s з посади. Новий писар уже на місці. А старий тобі цього не подарує." % pysar["name"]
+			else:
+				out = "Кошовий перевірив і нічого не знайшов. %s дізнався, хто приніс папір." % pysar["name"]
+		"donosb":
+			var pysar2: Dictionary = npc_by_id(posts["pysar"])
+			pysar2["rel"] = int(pysar2["rel"]) + 20
+			out = "Ти спалив папір. Писар якимось чином дізнався — і тепер у тебе на Коші є друг."
+		"suda":
+			talers = maxi(0, talers - 50)
+			out = "Заплатив — і справа «загубилась». Суддя задоволений."
+		"sudb":
+			var sud: Dictionary = npc_by_id(posts["suddia"])
+			if randf() < 0.5 + honor / 200.0:
+				_honor(5, "виграв суд")
+				sud["rel"] = int(sud["rel"]) - 10
+				out = "Свідки стали за тебе, і рада присудила твою правду. Суддя скреготав зубами."
+			else:
+				talers = maxi(0, talers - 100)
+				out = "Суддя є суддя: присудив штраф 100 талерів. На Січі кажуть, що правда буває дорога."
+		"skargaa":
+			talers = maxi(0, talers - 60)
+			for k in kurens:
+				if k.get("grudge", false):
+					k["grudge"] = false
+					break
+			_honor(5, "перепросив курінь")
+			out = "Отаман узяв дарунок і при всіх потиснув тобі руку. Образу забуто."
+		"skargab":
+			_honor(-5, "проігнорував скаргу куреня")
+			out = "Розмови про твоє слово гуляють Січчю."
+		"rada_starshyna":
+			if kosh != null:
+				kosh["rel"] = int(kosh["rel"]) + 15
+			vplyv += 5
+			for k in kurens:
+				k["strength"] = maxi(0, int(k["strength"]) - 3)
+			out = "Податок ухвалили. Кошовий тобі вдячний, а курені бурчать."
+		"rada_starshynb":
+			if kosh != null:
+				kosh["rel"] = int(kosh["rel"]) - 15
+			_honor(5, "став за курені на раді старшин")
+			if my_party != "":
+				for k in kurens:
+					if k["party"] == my_party:
+						k["strength"] = mini(100, int(k["strength"]) + 10)
+			out = "Податок провалили. Кошовий надувся, а курені пам'ятатимуть, хто за них стояв."
+	changed.emit()
+	return out
+
+
 # ================= Звання =================
 
 func rank_index() -> int:
@@ -2584,6 +2870,11 @@ func _note_lad(title: String, v: float) -> void:
 ## Пояснення для гравця: що зараз тягне лад угору чи вниз (за годину).
 func lad_explain() -> Array:
 	var out: Array = []   # [текст, добре?]
+	for sg in lyho_signs():
+		out.append([sg, false])
+	var sick := people.filter(func(p): return is_sick(p))
+	if not sick.is_empty():
+		out.append(["хворіють: %s" % ", ".join(sick.map(func(p): return p["name"])), false])
 	if starving:
 		out.append(["голод: нема ні харчу, ні сировини (−%d/год)" % int(HUNGER_LAD_H), false])
 	elif eating_raw:
@@ -2645,6 +2936,8 @@ func apply_effects(eff: Dictionary, exp_id: int = -1) -> String:
 		var v := int(eff["vplyv"])
 		vplyv = maxi(0, vplyv + v)
 		parts.append("вплив %+d" % v)
+	if eff.has("lyho"):
+		add_lyho(float(eff["lyho"]))   # приховано: у тексті наслідків не показуємо
 	if eff.has("lad"):
 		var v := float(eff["lad"])
 		lad = clampf(lad + v, 0.0, 100.0)
@@ -2861,7 +3154,7 @@ func buy_vorozhka() -> void:
 		return
 	chervintsi -= cost
 	_add_person({"name": "Ворожка Мотря", "kind": "vorozhka", "traits": []})
-	lyho += 25.0
+	add_lyho(25.0)
 	if not is_winter() and not yield_known() and season_forecast == "":
 		season_forecast = season_yield if randf() < float(PLACES["vorozhka"]["accuracy"]) else "normal"
 	log_msg("На хуторі оселилась ворожка.")

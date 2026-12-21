@@ -1129,6 +1129,10 @@ func _people_sheet() -> void:
 		func(): return G.feast_reason() != ""))
 	sheet_box.add_child(_live(_label("", 19, C_MUTED), func(): return G.feast_reason()))
 	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_title("Найняти людей", 28))
+	_hire_block(sheet_box, 3)
+	sheet_box.add_child(_label("Ще люди: козак із Січі (мапа → Січ, зі звання «Господар»), свати в округу (кнопка «Весілля…» у картці), а інколи хтось приходить сам.", 18, C_MUTED))
+	sheet_box.add_child(HSeparator.new())
 	sheet_box.add_child(_type_legend())
 	var pgrid := GridContainer.new()
 	pgrid.columns = 2
@@ -1153,11 +1157,16 @@ func _people_sheet() -> void:
 		var name_l := _title(p["name"], 26, C_TEXT)
 		v.add_child(name_l)
 		var status: String = "у поході" if p["away"] else ("робота: " + G.B(p["job"])["name"].to_lower() if p["job"] != "" else "без роботи")
+		if G.is_sick(p):
+			status += " · [хворіє ще %s]" % G.fmt_time(float(p["sick_until"]) - G.clock)
 		if p["kind"] == "vorozhka":
 			v.add_child(_label("ворожка · не працює", 20, C_MUTED))
 			var vd := _label(G.PLACES["vorozhka"]["desc"], 20, Color("#d9c189"))
 			vd.add_theme_font_override("font", serif)
 			v.add_child(vd)
+			var vh := _label(G.lyho_hint(), 19, Color("#d9c189"))
+			vh.add_theme_font_override("font", serif)
+			v.add_child(vh)
 			_unwrap_width(v)
 			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			pgrid.add_child(card)
@@ -1247,7 +1256,21 @@ func _map_yarmarok() -> void:
 	mbox.add_child(grid)
 	mbox.add_child(_live(_button("Купити 10 припасів · %d тал." % (G.buy_price("pryp") * 10), func(): G.buy("pryp", 10)), Callable(),
 		func(): return G.talers < G.buy_price("pryp") or G.res["pryp"] >= G.storage()))
-	mbox.add_child(_label("Охочі до роботи (наймит бере %d тал. на добу):" % int(G.WAGE_PER_DAY), 22, C_MUTED))
+	_hire_block(mbox, 1)
+
+
+
+## Охочі до роботи: на ярмарку стовпчиком, у «Людях» — по кілька в ряд.
+func _hire_block(box: VBoxContainer, columns: int) -> void:
+	box.add_child(_live(_rich("", 21), func():
+		var free := G.free_housing()
+		return "Охочі до роботи · наймит бере %d тал. на добу · вільних місць у хаті: [color=%s][b]%d[/b][/color]" % [
+			int(G.WAGE_PER_DAY), _hex(C_GOOD) if free > 0 else _hex(C_BAD), free]))
+	var grid := GridContainer.new()
+	grid.columns = columns
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 10)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var cands: Array = G.market["candidates"]
 	for i in cands.size():
 		var c: Dictionary = cands[i]
@@ -1255,20 +1278,26 @@ func _map_yarmarok() -> void:
 		var tr: Array[String] = []
 		for t in c["traits"]:
 			tr.append("%s (%s)" % [G.trait_name(t, c), G.TRAITS[t]["desc"]])
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 6)
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var ch := HBoxContainer.new()
 		ch.add_theme_constant_override("separation", 12)
 		ch.add_child(_portrait(c, 72))
-		var ctext := _rich("[b]%s[/b] · %s\n%s" % [c["name"], G.kind_name("naimyt", c.get("sex", "m")), "; ".join(tr)], 20)
+		var ctext := _rich("[b]%s[/b] · %s\n%s" % [c["name"], G.kind_name("naimyt", c.get("sex", "m")), "; ".join(tr)], 19)
 		ctext.custom_minimum_size.x = 0
 		ctext.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ch.add_child(ctext)
-		mbox.add_child(ch)
-		mbox.add_child(_live(_button("Найняти · %d тал." % G.HIRE_COST, func(): G.hire(ci)), Callable(),
+		v.add_child(ch)
+		v.add_child(_live(_button("Найняти · %d тал." % G.HIRE_COST, func(): G.hire(ci)), Callable(),
 			func(): return G.talers < G.HIRE_COST or G.free_housing() <= 0))
+		grid.add_child(v)
+	box.add_child(grid)
+	if cands.is_empty():
+		box.add_child(_label("Сьогодні охочих нема. Нові прийдуть завтра.", 19, C_MUTED))
 	if G.free_housing() <= 0:
-		mbox.add_child(_label("У хаті немає місця. Розбудуй хату.", 20, C_BAD))
-	mbox.add_child(_live(_button("Покликати інших · %d червінці" % G.REROLL_COST, func(): G.reroll_market()), Callable(), func(): return G.chervintsi < G.REROLL_COST))
-
+		box.add_child(_label("У хаті немає місця. Розбудуй хату або постав ще одну.", 19, C_BAD))
+	box.add_child(_live(_button("Покликати інших · %d червінці" % G.REROLL_COST, func(): G.reroll_market()), Callable(), func(): return G.chervintsi < G.REROLL_COST))
 
 
 func _map_vorozhka() -> void:
@@ -1280,6 +1309,9 @@ func _map_vorozhka() -> void:
 	mbox.add_child(_label("Не працює, але на початку кожного сезону передбачає врожай. Займає місце в хаті.", 20, C_MUTED))
 	if G.has_vorozhka():
 		mbox.add_child(_label("Вона вже живе на твоєму хуторі.", 20, C_MUTED))
+		var hint := _label(G.lyho_hint(), 20, Color("#d9c189"))
+		hint.add_theme_font_override("font", serif)
+		mbox.add_child(hint)
 	else:
 		mbox.add_child(_live(_button("Прийняти ворожку · %d червінців" % int(vz["cost"]), func(): G.buy_vorozhka()), Callable(),
 			func(): return G.chervintsi < int(vz["cost"]) or G.free_housing() <= 0))
@@ -1579,6 +1611,20 @@ func _appoint_next() -> void:
 		"%s\n\nЛишилось роздати посад: %d. Обіцяно отаманам: %d — хто не отримає, той запам'ятає." % [G.SICH["posts"][p]["power"], G.pending_appoint.size(), promised], choices)
 
 
+func _show_pevent(id: String) -> void:
+	var ev := G.pevent_text(id)
+	if ev["choices"].is_empty():
+		return
+	Snd.play("event")
+	var choices: Array = []
+	for c in ev["choices"]:
+		var cid: String = c[1]
+		choices.append({"text": c[0], "cb": func():
+			var r := G.resolve_pevent(id, cid)
+			show_dialog(ev["title"], r, [{"text": "Далі", "cb": func(): pass}])})
+	show_dialog(ev["title"], ev["text"], choices)
+
+
 func _choose_post() -> void:
 	var choices: Array = []
 	for p in G.POSTS:
@@ -1772,6 +1818,8 @@ func _next_popup() -> void:
 			_show_customs(int(p["exp"]), int(p["idx"]))
 		"appoint":
 			_appoint_next()
+		"pevent":
+			_show_pevent(String(p["id"]))
 		"choose_post":
 			_choose_post()
 

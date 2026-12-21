@@ -374,6 +374,30 @@ def lisopylka(c):
         c.arc(dx, dy, 3, 0, 2 * math.pi); c.fill()
 
 
+def kaplytsia(c):
+    # білена каплиця: стіни, двосхилий дах, маківка з хрестом
+    WALLW = (0.95, 0.93, 0.86)
+    ROOFD = (0.36, 0.30, 0.26)
+    DOME = (0.42, 0.55, 0.45)
+    # тінь
+    c.set_source_rgba(0.2, 0.13, 0.06, 0.25); c.save(); c.translate(96, 176); c.scale(70, 12); c.arc(0, 0, 1, 0, 2 * math.pi); c.restore(); c.fill()
+    shape(c, [(46, 172), (146, 172), (146, 104), (46, 104)], WALLW, 3)
+    shape(c, [(36, 108), (96, 66), (156, 108)], ROOFD, 3)
+    # барабан і маківка
+    shape(c, [(84, 70), (108, 70), (108, 52), (84, 52)], WALLW, 2.6)
+    c.move_to(80, 54); c.curve_to(78, 30, 96, 22, 96, 18); c.curve_to(96, 22, 114, 30, 112, 54); c.close_path()
+    c.set_source_rgb(*DOME); c.fill_preserve(); c.set_source_rgb(*INK); c.set_line_width(2.6); c.stroke()
+    # хрест
+    c.set_source_rgb(0.80, 0.66, 0.25); c.set_line_width(3.2)
+    c.move_to(96, 18); c.line_to(96, 0); c.stroke()
+    c.move_to(88, 7); c.line_to(104, 7); c.stroke()
+    # двері й віконце
+    shape(c, [(84, 172), (108, 172), (108, 134), (84, 134)], WOOD_D, 2.4)
+    c.arc(96, 134, 12, math.pi, 2 * math.pi); c.set_source_rgb(*WOOD_D); c.fill_preserve(); c.set_source_rgb(*INK); c.set_line_width(2.4); c.stroke()
+    c.arc(66, 126, 7, 0, 2 * math.pi); c.set_source_rgb(0.55, 0.70, 0.78); c.fill_preserve(); c.set_source_rgb(*INK); c.set_line_width(2); c.stroke()
+    c.arc(126, 126, 7, 0, 2 * math.pi); c.set_source_rgb(0.55, 0.70, 0.78); c.fill_preserve(); c.set_source_rgb(*INK); c.set_line_width(2); c.stroke()
+
+
 def ruin(c):
     for (x, y, w, h, a) in ((40, 140, 60, 12, -0.2), (90, 150, 70, 12, 0.15), (60, 120, 50, 10, 0.5), (110, 122, 46, 10, -0.6)):
         c.save(); c.translate(x + w / 2, y); c.rotate(a)
@@ -394,6 +418,6 @@ def empty(c):
     c.set_dash([])
 
 
-for n, f in (("lisopylka", lisopylka), ("kukhnia", kukhnia), ("zahotivlia", zahotivlia), ("hata", hata), ("komora", komora), ("stavok", stavok), ("pole", pole), ("pasika", pasika),
+for n, f in (("kaplytsia", kaplytsia), ("lisopylka", lisopylka), ("kukhnia", kukhnia), ("zahotivlia", zahotivlia), ("hata", hata), ("komora", komora), ("stavok", stavok), ("pole", pole), ("pasika", pasika),
              ("koshara", koshara), ("kuznia", kuznia), ("varta", varta), ("ruin", ruin), ("empty", empty)):
     icon(n, f)

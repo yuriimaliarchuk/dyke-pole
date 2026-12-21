@@ -44,7 +44,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	size = land_size()
 	_ground = load("res://assets/khutir/ground.png")
-	for k in ["hata", "komora", "stavok", "pole", "pasika", "koshara", "kuznia", "varta", "kukhnia", "zahotivlia", "lisopylka", "ruin", "empty"]:
+	for k in ["hata", "komora", "stavok", "pole", "pasika", "koshara", "kuznia", "varta", "kukhnia", "zahotivlia", "lisopylka", "kaplytsia", "ruin", "empty"]:
 		_icons[k] = load("res://assets/khutir/b_%s.png" % k)
 	if font == null:
 		font = get_theme_default_font()
@@ -279,6 +279,28 @@ func _update_smoke(delta: float) -> void:
 	_smoke = _smoke.filter(func(p): return p["t"] < 2.6)
 
 
+## Знаки лиха: вороння над хатою, туман над хутором. Без підписів — гравець сам має помітити.
+func _draw_omens() -> void:
+	var t := Time.get_ticks_msec() / 1000.0
+	if G.lyho >= G.LYHO_SIGNS[0]:
+		var h := G.first_of("hata")
+		if h != "":
+			var c := icon_rect(h).position + Vector2(icon_rect(h).size.x * 0.5, -20)
+			for i in 5:
+				var a := t * (0.6 + i * 0.07) + i * 1.3
+				var p := c + Vector2(cos(a) * (46 + i * 6), sin(a) * (16 + i * 2))
+				var fl := sin(t * 7.0 + i) * 3.0
+				draw_polyline(PackedVector2Array([p + Vector2(-7, -fl), p, p + Vector2(7, -fl)]), Color(0.08, 0.06, 0.06, 0.85), 2.4, true)
+	if G.lyho >= G.LYHO_SIGNS[2]:
+		var ls := land_size()
+		for i in 7:
+			var x := fmod(t * (8.0 + i * 2.0) + i * 260.0, ls.x + 400.0) - 200.0
+			var y := ls.y * (0.15 + 0.12 * i) + sin(t * 0.3 + i) * 30.0
+			draw_set_transform(Vector2(x, y), 0.0, Vector2(1.0, 0.35))
+			draw_circle(Vector2.ZERO, 180.0, Color(0.92, 0.92, 0.90, 0.18))
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
 func _draw_smoke() -> void:
 	for p in _smoke:
 		var k: float = p["t"] / 2.6
@@ -418,6 +440,7 @@ func _draw() -> void:
 			if p != null:
 				_draw_person(p, _walkers[it[1]])
 	_draw_smoke()
+	_draw_omens()
 	if placing != "" and ghost.x >= 0:
 		_draw_ghost()
 	for pt in _particles:
