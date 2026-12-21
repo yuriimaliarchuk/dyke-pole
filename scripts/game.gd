@@ -311,6 +311,8 @@ func load_game() -> bool:
 	if typeof(d) != TYPE_DICTIONARY or int(d.get("version", 0)) != 1:
 		return false
 	clock = d["clock"]; speed = d.get("speed", 1.0)
+	if OS.has_feature("tester"):
+		speed = 1.0   # у збірці для тестерів час іде лише реальний
 	talers = int(d["talers"]); chervintsi = int(d["chervintsi"]); vplyv = int(d["vplyv"]); lad = d["lad"]
 	res = d["res"]; buildings = d["buildings"]; people = d["people"]; expeditions = d["expeditions"]
 	goal_index = int(d["goal_index"]); stats = d["stats"]; market = d["market"]

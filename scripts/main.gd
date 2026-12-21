@@ -13,6 +13,9 @@ const PANEL_W := 470.0               # бічна панель праворуч
 const VIEW_W := W - PANEL_W          # хутір і мапа ліворуч
 const AREA_H := H - TOP_H - NAV_H
 
+## Збірка для тестерів (позначка «tester» в експорті): без кнопок прискорення часу й тестових кнопок.
+var DEBUG_UI := not OS.has_feature("tester")
+
 const C_BG := Color("#231b13")
 const C_PANEL := Color("#2f251a")
 const C_LINE := Color("#5c4a33")
@@ -263,6 +266,7 @@ func _build() -> void:
 	speed_btn.add_theme_font_size_override("font_size", 18)
 	speed_btn.tooltip_text = "Швидкість часу (для тестів)"
 	add_child(speed_btn)
+	speed_btn.visible = DEBUG_UI
 	var ev_btn := _button("Подія", func(): G.force_event())
 	ev_btn.position = Vector2(W - 104, 14)
 	ev_btn.size = Vector2(80, 44)
@@ -270,6 +274,7 @@ func _build() -> void:
 	ev_btn.add_theme_font_size_override("font_size", 17)
 	ev_btn.tooltip_text = "Викликати подію зараз (для тестів)"
 	add_child(ev_btn)
+	ev_btn.visible = DEBUG_UI
 
 	# Хутір
 	view_clip = Control.new()
@@ -434,6 +439,7 @@ func _build() -> void:
 	dlg_text.add_theme_font_override("normal_font", serif)
 	dlg_text.add_theme_font_override("bold_font", serif_bold)
 	dlg_text.add_theme_font_override("italics_font", serif)
+	dlg_text.add_theme_font_override("bold_italics_font", serif_bold)
 	dlg_text.add_theme_font_size_override("normal_font_size", 24)
 	dlg_text.add_theme_font_size_override("bold_font_size", 24)
 	dlg_text.add_theme_font_size_override("italics_font_size", 24)
@@ -1092,7 +1098,7 @@ func _goals_sheet() -> void:
 	mus.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	snd.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sheet_box.add_child(_row([mus, snd]))
-	sheet_box.add_child(_label("Для тестів: кнопка ×1 угорі пришвидшує час (×10, ×60, ×600), а «Подія» викликає подію на хуторі просто зараз.", 19, C_MUTED))
+	if DEBUG_UI: sheet_box.add_child(_label("Для тестів: кнопка ×1 угорі пришвидшує час (×10, ×60, ×600), а «Подія» викликає подію на хуторі просто зараз.", 19, C_MUTED))
 	sheet_box.add_child(_button("Почати гру спочатку", func():
 		show_dialog("Почати спочатку?", "Увесь поступ хутора буде втрачено.", [
 			{"text": "Так, спочатку", "cb": func():
@@ -1411,7 +1417,8 @@ func _rada_sheet() -> void:
 	var dbg := _row([_button("Висування зараз (тест)", func():
 		G.election_at = G.clock + G.CAMPAIGN_H * 3600.0
 		G.nominate()), _button("Рада зараз (тест)", func(): G.hold_election())])
-	sheet_box.add_child(dbg)
+	if DEBUG_UI:
+		sheet_box.add_child(dbg)
 
 
 func _rada_posts(col: VBoxContainer) -> void:
