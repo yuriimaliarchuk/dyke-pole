@@ -140,7 +140,7 @@ func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool, enem
 		apply_type(sq, "kozaky")
 		our_men += size
 	if unlocks.get("harmata", false):
-		var g := _squad(0, "Гармата", "harmata", base - OUR_FACE * 70.0, our_face, CANNON_CREW)
+		var g := _squad(0, "Гармата", "harmata", base - OUR_FACE * 45.0, our_face, CANNON_CREW)
 		g["gun"] = true
 		g["gun_shots"] = CANNON_SHOTS
 		g["range"] = CANNON_RANGE
