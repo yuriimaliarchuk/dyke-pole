@@ -1,4 +1,5 @@
 extends "res://scripts/game_dev.gd"
+const SaveMigrations = preload("res://scripts/save_migrations.gd")
 ## Автозавантаження G: старт, нова гра, сейви, офлайн-прогрес.
 
 func _ready() -> void:
@@ -24,6 +25,9 @@ func _ready() -> void:
 	CELL = int(t["cell"])
 	GRID = Vector2i(TERRAIN[0].length(), TERRAIN.size())
 	if not load_game():
+		# сейв є, але прочитати не вдалося (зіпсований чи з новішої версії) — не затираємо, а відкладаємо
+		if FileAccess.file_exists(SAVE_PATH):
+			DirAccess.rename_absolute(ProjectSettings.globalize_path(SAVE_PATH), ProjectSettings.globalize_path(SAVE_PATH.replace(".json", "_unreadable.json")))
 		new_game()
 
 
@@ -86,7 +90,7 @@ func new_game() -> void:
 
 func save_game() -> void:
 	var data := {
-		"version": 1, "saved_real": Time.get_unix_time_from_system(),
+		"version": SaveMigrations.VERSION, "saved_real": Time.get_unix_time_from_system(),
 		"clock": clock, "speed": speed, "talers": talers, "chervintsi": chervintsi, "vplyv": vplyv, "lad": lad,
 		"res": res, "buildings": buildings, "people": people, "expeditions": expeditions,
 		"goal_index": goal_index, "stats": stats, "market": market, "feast_ready_at": feast_ready_at,
@@ -111,28 +115,25 @@ func load_game() -> bool:
 		return false
 	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
 	var d = JSON.parse_string(f.get_as_text())
-	if typeof(d) != TYPE_DICTIONARY or int(d.get("version", 0)) != 1:
+	if typeof(d) != TYPE_DICTIONARY or not SaveMigrations.migrate(d, self):
 		return false
-	clock = d["clock"]; speed = d.get("speed", 1.0)
+	# Далі сейв завжди в поточному форматі (див. save_migrations.gd); JSON робить числа дробовими — приводимо.
+	clock = float(d["clock"]); speed = float(d["speed"])
 	if OS.has_feature("tester"):
 		speed = 1.0   # у збірці для тестерів час іде лише реальний
-	talers = int(d["talers"]); chervintsi = int(d["chervintsi"]); vplyv = int(d["vplyv"]); lad = d["lad"]
+	talers = int(d["talers"]); chervintsi = int(d["chervintsi"]); vplyv = int(d["vplyv"]); lad = float(d["lad"])
 	res = d["res"]; buildings = d["buildings"]; people = d["people"]; expeditions = d["expeditions"]
 	goal_index = int(d["goal_index"]); stats = d["stats"]; market = d["market"]
-	feast_ready_at = d["feast_ready_at"]; events_seen = d["events_seen"]; next_id = int(d["next_id"])
-	shift_end = d.get("shift_end", clock + SHIFT_H * 3600.0); shift_no = int(d.get("shift_no", 1))
-	deeds_claimed = d.get("deeds_claimed", {}); event_timer = d.get("event_timer", FIRST_EVENT_MIN * 60.0)
+	feast_ready_at = float(d["feast_ready_at"]); events_seen = d["events_seen"]; next_id = int(d["next_id"])
+	shift_end = float(d["shift_end"]); shift_no = int(d["shift_no"])
+	deeds_claimed = d["deeds_claimed"]; event_timer = float(d["event_timer"])
 	for p in people:
-		for k in ["mood", "last_job"]:
-			if not p.has(k): p[k] = "normal" if k == "mood" else ""
-		p["streak"] = int(p.get("streak", 0))
-		if not p.has("sex"): p["sex"] = "m"
-		p["spouse"] = int(p.get("spouse", -1)); p["grief_until"] = float(p.get("grief_until", 0.0))
-	season_idx = int(d.get("season_idx", 0)); season_end = d.get("season_end", clock + SEASON_H * 3600.0)
-	season_yield = d.get("season_yield", "normal"); season_forecast = d.get("season_forecast", "normal")
-	lyho = d.get("lyho", 0.0)
-	terrain_mods = d.get("terrain_mods", {}); khar_used = int(d.get("khar_used", 0)); clearing = d.get("clearing", [])
-	flags = d.get("flags", {})
+		p["streak"] = int(p["streak"]); p["spouse"] = int(p["spouse"]); p["grief_until"] = float(p["grief_until"])
+	season_idx = int(d["season_idx"]); season_end = float(d["season_end"])
+	season_yield = d["season_yield"]; season_forecast = d["season_forecast"]
+	lyho = float(d["lyho"])
+	terrain_mods = d["terrain_mods"]; khar_used = int(d["khar_used"]); clearing = d["clearing"]
+	flags = d["flags"]
 	if d.has("rada"):
 		var rd: Dictionary = d["rada"]
 		kurens = rd["kurens"]
@@ -142,16 +143,16 @@ func load_game() -> bool:
 		for n in npcs:
 			n["rel"] = int(n["rel"]); n["funds"] = int(n["funds"])
 		posts = rd["posts"]; candidates = rd["candidates"]; stance = rd["stance"]; honor = float(rd["honor"])
-		stance["paid"] = int(stance.get("paid", 0))
+		stance["paid"] = int(stance["paid"])
 		my_party = rd["my_party"]; kosh_party = rd["kosh_party"]; election_at = float(rd["election_at"])
 		election_warned = bool(rd["election_warned"]); nominated = bool(rd["nominated"]); decree = rd["decree"]
-		decree["season"] = int(decree.get("season", -1))
-		duty_free_until = float(rd["duty_free_until"]); pending_appoint = rd.get("pending_appoint", [])
-		_envoy_acc = float(rd.get("envoy_acc", 0.0))
+		decree["season"] = int(decree["season"])
+		duty_free_until = float(rd["duty_free_until"]); pending_appoint = rd["pending_appoint"]
+		_envoy_acc = float(rd["envoy_acc"])
 		_sync_flags()
 	else:
-		_reset_sich()
-	kitchen_recipe = d.get("kitchen_recipe", "yushka"); zahot_mode = d.get("zahot_mode", "off")
+		_reset_sich()   # сейв із часів до ради: Січ починається з нуля
+	kitchen_recipe = d["kitchen_recipe"]; zahot_mode = d["zahot_mode"]
 	if not RECIPES.has(kitchen_recipe):
 		kitchen_recipe = "yushka"
 	for r in RES:

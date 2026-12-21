@@ -800,6 +800,7 @@ func _dev_tests() -> void:
 	_check(bf2.live_men(u2).all(func(m): return int(m["ammo"]) == bf2.AMMO) and (u2["engaged"] or bf2.live_men(e2).size() < e2["men"].size()), "рукопашна: біжать у шаблі, набоїв не витрачають")
 	_battle_tests2()
 	_data_tests()
+	_save_tests()
 	var tb = G.dev_battle("zaloha", "")
 	var n_before := G.people.size()
 	tb.run_auto()
@@ -912,3 +913,33 @@ func _data_tests() -> void:
 	_check(G.HIRE_COST == 33 and typeof(G.HIRE_COST) == TYPE_INT and unk == ["NOPE"], "баланс: зміна в JSON доходить до гри, хибна назва помічена")
 	G.HIRE_COST = old
 	DirAccess.remove_absolute(tmp)
+
+
+## Версії сейвів: старий сейв без нових полів підтягується міграцією, сейв з новішої гри не ламає нашу.
+func _save_tests() -> void:
+	var SM = load("res://scripts/save_migrations.gd")
+	G.save_game()
+	var f := FileAccess.open(G.SAVE_PATH, FileAccess.READ)
+	var d: Dictionary = JSON.parse_string(f.get_as_text())
+	f.close()
+	_check(int(d["version"]) == SM.VERSION, "сейв пишеться з поточною версією %d" % SM.VERSION)
+	# сейв версії 1 без полів, які з'явилися пізніше
+	d["version"] = 1
+	for k in ["shift_end", "season_idx", "lyho", "terrain_mods", "flags", "kitchen_recipe", "zahot_mode", "deeds_claimed"]:
+		d.erase(k)
+	for p in d["people"]:
+		p.erase("mood"); p.erase("spouse"); p.erase("sex")
+	d["rada"].erase("pending_appoint"); d["rada"].erase("envoy_acc")
+	var n_people: int = d["people"].size()
+	var w := FileAccess.open(G.SAVE_PATH, FileAccess.WRITE)
+	w.store_string(JSON.stringify(d))
+	w.close()
+	var ok := G.load_game()
+	_check(ok and G.people.size() == n_people and G.kitchen_recipe == "yushka" and G.people.all(func(p): return p["mood"] == "normal" and int(p["spouse"]) == -1) and G.pending_appoint == [], "старий сейв (версія 1) підтягнуто міграцією")
+	# сейв з новішої версії гри — не читаємо (і не затираємо в пам'яті)
+	d["version"] = SM.VERSION + 1
+	w = FileAccess.open(G.SAVE_PATH, FileAccess.WRITE)
+	w.store_string(JSON.stringify(d))
+	w.close()
+	_check(not G.load_game(), "сейв з новішої гри не завантажується")
+	G.save_game()
