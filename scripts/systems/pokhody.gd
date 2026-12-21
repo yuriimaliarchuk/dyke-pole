@@ -1,11 +1,55 @@
-extends "res://scripts/game_khutir.gd"
-## Походи: загони, торгівля, митниці, бої й їхні наслідки.
+extends RefCounted
+## Походи: загони, торгівля, митниці, бої та їхні наслідки.
+## Спільний стан (гроші, ресурси, люди, будівлі, час) — у G; інші системи — через G.<система>.
+## Свій стан система зберігає й відновлює сама: save_state() / load_state().
+
+const BattleSim = preload("res://scripts/battle.gd")
+var BRIBE_SHARE := 0.06           # хабар: частка вартості товару, талерами одразу
+var BRIBE_CAUGHT := 0.3
+var DETOUR_EXTRA := 0.25          # обхід: на скільки довша дорога
+var DETOUR_BANDITS := 0.3
+var WAR_TALERS_PER := 150
+var WAR_VPLYV_PER := 6
+var expeditions: Array = []
+const ENEMY_KINDS := ["zaloha", "zaloha", "rozizd", "chambul"]   # залога трапляється найчастіше
+var CANNON_POWDER := 20
+var VOHON_POWDER := 2          # додатковий порох на кожного для «вогню з рушниць»
+var WOUND_H := 24.0
+var WIN_MULT := 1.4
+var LOSE_MULT := 0.35
+var RETREAT_MULT := 0.5
+var WIN_VPLYV := 10
+
+# ================= Стан системи: нова гра, сейв =================
+
+func reset() -> void:
+	expeditions = []
+
+
+func save_state() -> Dictionary:
+	return {"expeditions": expeditions}
+
+
+func load_state(d: Dictionary) -> void:
+	expeditions = d["expeditions"]
+	# гонець чекав відповіді, коли гру закрили: бій повертаємо, решту відпускаємо далі
+	for e in expeditions:
+		if e.get("waiting", false):
+			if e["kind"] == "war" and e.get("battle_done", false) and not e.get("fought", false):
+				G.popups.append({"type": "battle", "exp": int(e["id"]), "enemy": e.get("enemy", "zaloha")})
+			else:
+				e["waiting"] = false
+
+func place_of(kind: String, route: String) -> Dictionary:
+	return G.ROUTES[route] if kind == "trade" else G.PLACES["pokhid"]
+
 
 # ================= Походи =================
 
+
 func free_people() -> Array:
 	var out: Array = []
-	for p in people:
+	for p in G.people:
 		if not p["away"]:
 			out.append(p)
 	return out
@@ -13,7 +57,7 @@ func free_people() -> Array:
 
 ## Хто піде в похід: спершу ті, хто без роботи, потім решта.
 func pick_party(n: int, kind: String) -> Array:
-	var cand := free_people().filter(func(p): return can_go_kind(p, kind))
+	var cand := free_people().filter(func(p): return G.liudy.can_go_kind(p, kind))
 	cand.sort_custom(func(a, b):
 		var sa := _party_score(a, kind)
 		var sb := _party_score(b, kind)
@@ -34,16 +78,16 @@ func _party_score(p: Dictionary, kind: String) -> float:
 
 ## Що візьме валка: найдорожче добро зі списку шляху, поки є місце на возах.
 func trade_cargo(n: int, route: String = "solonyi") -> Dictionary:
-	var rt: Dictionary = ROUTES[route]
+	var rt: Dictionary = G.ROUTES[route]
 	var cap: int = int(rt["carry"]) * n
 	var goods: Array = rt["goods"].duplicate()
-	goods.sort_custom(func(a, b): return float(RES[a]["crimea"]) > float(RES[b]["crimea"]))
+	goods.sort_custom(func(a, b): return float(G.RES[a]["crimea"]) > float(G.RES[b]["crimea"]))
 	var cargo := {}
 	for r in goods:
 		var keep := 0
 		if r == "fish" or r == "grain":
 			keep = 20      # трохи риби й зерна лишаємо кухні
-		var take := mini(int(res[r]) - keep, cap)
+		var take := mini(int(G.res[r]) - keep, cap)
 		if take > 0:
 			cargo[r] = take
 			cap -= take
@@ -53,38 +97,38 @@ func trade_cargo(n: int, route: String = "solonyi") -> Dictionary:
 func trade_value(cargo: Dictionary, route: String = "solonyi") -> int:
 	var v := 0.0
 	for r in cargo:
-		v += cargo[r] * float(RES[r]["crimea"])
-	return int(v * float(ROUTES[route]["price"]))
+		v += cargo[r] * float(G.RES[r]["crimea"])
+	return int(v * float(G.ROUTES[route]["price"]))
 
 
 func route_reason(route: String) -> String:
-	var rk: int = int(ROUTES[route]["rank"])
-	if rank_index() < rk:
-		return "Шлях відкривається зі званням «%s»" % RANKS[rk]["name"]
+	var rk: int = int(G.ROUTES[route]["rank"])
+	if G.rank_index() < rk:
+		return "Шлях відкривається зі званням «%s»" % G.RANKS[rk]["name"]
 	return ""
 
 
 func expedition_reason(kind: String, n: int, route: String = "solonyi") -> String:
-	var place: Dictionary = _place(kind, route)
-	if kind == "war" and kosh_party == "porta":
+	var place: Dictionary = place_of(kind, route)
+	if kind == "war" and G.rada.kosh_party == "porta":
 		return "Кошовий у мирі з Портою: походи заборонені до нових виборів"
 	if kind == "trade" and route_reason(route) != "":
 		return route_reason(route)
 	if n < int(place["min_people"]):
 		return "Потрібно щонайменше %d людей" % int(place["min_people"])
-	if free_people().filter(func(p): return can_go_kind(p, kind)).size() < n:
+	if free_people().filter(func(p): return G.liudy.can_go_kind(p, kind)).size() < n:
 		return "Стільки людей без роботи чи з додаткових місць немає" + (" (жінки на війну не йдуть)" if kind == "war" else "")
-	if res["pryp"] < supplies_need(kind, n, route):
-		return "Бракує припасів: треба %d, є %d" % [supplies_need(kind, n, route), int(res["pryp"])]
+	if G.res["pryp"] < G.sezony.supplies_need(kind, n, route):
+		return "Бракує припасів: треба %d, є %d" % [G.sezony.supplies_need(kind, n, route), int(G.res["pryp"])]
 	if kind == "trade" and trade_cargo(n, route).is_empty():
 		var names: Array[String] = []
-		for r in ROUTES[route]["goods"]:
-			names.append(RES[r]["name"].to_lower())
+		for r in G.ROUTES[route]["goods"]:
+			names.append(G.RES[r]["name"].to_lower())
 		return "Нема чого везти: на цьому шляху беруть %s" % ", ".join(names)
 	if kind == "war":
-		if rank_index() < 1:
+		if G.rank_index() < 1:
 			return "Товариство кличе лише господарів"
-		if res["powder"] < n * int(place["powder_per"]):
+		if G.res["powder"] < n * int(place["powder_per"]):
 			return "Потрібно пороху: %d" % (n * int(place["powder_per"]))
 	return ""
 
@@ -92,7 +136,7 @@ func expedition_reason(kind: String, n: int, route: String = "solonyi") -> Strin
 func start_expedition(kind: String, n: int, route: String = "solonyi") -> void:
 	if expedition_reason(kind, n, route) != "":
 		return
-	var place: Dictionary = _place(kind, route)
+	var place: Dictionary = place_of(kind, route)
 	var party := pick_party(n, kind)
 	var ids: Array = []
 	var jobs := {}
@@ -104,36 +148,35 @@ func start_expedition(kind: String, n: int, route: String = "solonyi") -> void:
 		ids.append(p["id"])
 	for b in jobs:
 		if b != "":
-			_normalize_slots(b)
-	res["pryp"] -= float(supplies_need(kind, n, route))
+			G.liudy.normalize_slots(b)
+	G.res["pryp"] -= float(G.sezony.supplies_need(kind, n, route))
 	var cargo := {}
 	if kind == "trade":
 		cargo = trade_cargo(n, route)
 		for r in cargo:
-			res[r] -= cargo[r]
+			G.res[r] -= cargo[r]
 	else:
-		res["powder"] -= n * int(place["powder_per"])
-	var dur := float(place["hours"]) * 3600.0 * (expedition_speed() if kind == "trade" else 1.0)
+		G.res["powder"] -= n * int(place["powder_per"])
+	var dur := float(place["hours"]) * 3600.0 * (G.rada.expedition_speed() if kind == "trade" else 1.0)
 	var danger := float(place.get("danger", 0.25))
-	var e := {"id": next_id, "kind": kind, "route": route, "people": ids, "cargo": cargo, "start": clock, "end": clock + dur,
-		"event_at": clock + dur * randf_range(0.35, 0.7), "event_done": randf() > danger,
+	var e := {"id": G.next_id, "kind": kind, "route": route, "people": ids, "cargo": cargo, "start": G.clock, "end": G.clock + dur,
+		"event_at": G.clock + dur * randf_range(0.35, 0.7), "event_done": randf() > danger,
 		"waiting": false, "mult": 1.0, "deaths": 0, "events": [], "customs": [], "log": []}
 	if kind == "war":
 		e["event_done"] = true
-		e["battle_at"] = clock + dur * randf_range(0.3, 0.6)
+		e["battle_at"] = G.clock + dur * randf_range(0.3, 0.6)
 		e["battle_done"] = false
 		e["enemy"] = ENEMY_KINDS.pick_random()
 	if kind == "trade":
 		var cs: Array = place["customs"]
 		for i in cs.size():
-			e["customs"].append({"name": cs[i], "at": clock + dur * float(i + 1) / float(cs.size() + 1) * 0.9, "done": false})
-	next_id += 1
+			e["customs"].append({"name": cs[i], "at": G.clock + dur * float(i + 1) / float(cs.size() + 1) * 0.9, "done": false})
+	G.next_id += 1
 	expeditions.append(e)
-	log_msg("%s: вирушило %d людей." % [place["name"], n] if kind == "war" else "Валка рушила: %s, %d людей." % [place["name"], n])
-	changed.emit()
-
-
+	G.log_msg("%s: вирушило %d людей." % [place["name"], n] if kind == "war" else "Валка рушила: %s, %d людей." % [place["name"], n])
+	G.changed.emit()
 # ================= Митниці =================
+
 
 func bribe_cost(e: Dictionary) -> int:
 	return maxi(5, int(trade_value(e["cargo"], e.get("route", "solonyi")) * BRIBE_SHARE))
@@ -141,7 +184,7 @@ func bribe_cost(e: Dictionary) -> int:
 
 func _has_trait(e: Dictionary, t: String) -> bool:
 	for pid in e["people"]:
-		var p = person_by_id(int(pid))
+		var p = G.liudy.person_by_id(int(pid))
 		if p != null and t in p["traits"]:
 			return true
 	return false
@@ -156,14 +199,14 @@ func resolve_customs(eid: int, idx: int, choice: String) -> String:
 	var txt := ""
 	match choice:
 		"pay":
-			e["mult"] = float(e["mult"]) * (1.0 - duty())
-			txt = "Митник перелічив вози й узяв своє, %d%% товару. Валка йде далі." % int(round(duty() * 100))
+			e["mult"] = float(e["mult"]) * (1.0 - G.rada.duty())
+			txt = "Митник перелічив вози й узяв своє, %d%% товару. Валка йде далі." % int(round(G.rada.duty() * 100))
 			e["log"].append("%s: заплатили мито." % cname)
 		"bribe":
 			var cost := bribe_cost(e)
-			if talers < cost:
+			if G.talers < cost:
 				return resolve_customs(eid, idx, "pay")
-			talers -= cost
+			G.talers -= cost
 			if randf() < BRIBE_CAUGHT:
 				e["mult"] = float(e["mult"]) * 0.7
 				txt = "Митник гроші взяв, а тоді покликав старшого. Хабар пропав, і третину товару забрали «в казну»."
@@ -183,7 +226,7 @@ func resolve_customs(eid: int, idx: int, choice: String) -> String:
 				txt = "Степом, балками, без доріг. Довше, зате мита ніхто не взяв."
 				e["log"].append("%s: обійшли манівцями без мита." % cname)
 	e["waiting"] = false
-	changed.emit()
+	G.changed.emit()
 	return txt
 
 
@@ -192,19 +235,7 @@ func expedition_by_id(eid: int) -> Variant:
 		if int(e["id"]) == eid:
 			return e
 	return null
-
-
 # ================= Бої =================
-
-const BattleSim = preload("res://scripts/battle.gd")
-const ENEMY_KINDS := ["zaloha", "zaloha", "rozizd", "chambul"]   # залога трапляється найчастіше
-var CANNON_POWDER := 20
-var VOHON_POWDER := 2          # додатковий порох на кожного для «вогню з рушниць»
-var WOUND_H := 24.0
-var WIN_MULT := 1.4
-var LOSE_MULT := 0.35
-var RETREAT_MULT := 0.5
-var WIN_VPLYV := 10
 
 
 func battle_party(eid: int) -> Array:
@@ -213,7 +244,7 @@ func battle_party(eid: int) -> Array:
 	if e == null:
 		return out
 	for pid in e["people"]:
-		var p = person_by_id(int(pid))
+		var p = G.liudy.person_by_id(int(pid))
 		if p != null:
 			out.append(p)
 	return out
@@ -227,9 +258,9 @@ func tactic_reason(_eid: int, _tac: String) -> String:
 ## Що з хутора доступне в бою: стрільці (кузня 2), кіннота (варта 2), гармата (кузня 3 і порох).
 func battle_unlocks() -> Dictionary:
 	return {
-		"strilci": max_level("kuznia") >= 2,
-		"kinnota": max_level("varta") >= 2,
-		"harmata": max_level("kuznia") >= 3 and float(res["powder"]) >= CANNON_POWDER,
+		"strilci": G.khutir.max_level("kuznia") >= 2,
+		"kinnota": G.khutir.max_level("varta") >= 2,
+		"harmata": G.khutir.max_level("kuznia") >= 3 and float(G.res["powder"]) >= CANNON_POWDER,
 	}
 
 
@@ -239,9 +270,9 @@ func new_battle(eid: int, tac: String, deploy := true) -> Variant:
 		return null
 	var un := battle_unlocks()
 	if un["harmata"]:
-		res["powder"] = float(res["powder"]) - CANNON_POWDER     # заряди для гармати
+		G.res["powder"] = float(G.res["powder"]) - CANNON_POWDER     # заряди для гармати
 	var b = BattleSim.new()
-	b.setup(battle_party(eid), e.get("enemy", "zaloha"), tac, war_death_mult() < 1.0, -1,
+	b.setup(battle_party(eid), e.get("enemy", "zaloha"), tac, G.rada.war_death_mult() < 1.0, -1,
 		{"weather": "auto", "unlocks": un, "deploy": deploy})
 	return b
 
@@ -266,22 +297,22 @@ func finish_battle(eid: int, b) -> String:
 	var wounded: Array[String] = []
 	var dead: Array[String] = []
 	for pid in cas["wounded"]:
-		var p = person_by_id(int(pid))
+		var p = G.liudy.person_by_id(int(pid))
 		if p != null:
 			p["sick_until"] = float(e["end"]) + WOUND_H * 3600.0
 			wounded.append("ти сам" if p["kind"] == "hero" else p["name"])
 	for pid in cas["dead"]:
-		var p = person_by_id(int(pid))
+		var p = G.liudy.person_by_id(int(pid))
 		if p != null:
 			dead.append(p["name"])
 			e["people"].erase(p["id"])
-			_person_gone(p, true)
-			people.erase(p)
+			G.liudy.person_gone(p, true)
+			G.people.erase(p)
 	e["deaths"] = 0
 	e["fought"] = true
 	if b.won:
 		e["mult"] = float(e["mult"]) * WIN_MULT
-		vplyv += WIN_VPLYV
+		G.vplyv += WIN_VPLYV
 		lines.append("Перемога над ворогом: %s. Здобич буде більша, вплив +%d." % [en_name.to_lower(), WIN_VPLYV])
 	elif b.retreated:
 		e["mult"] = float(e["mult"]) * RETREAT_MULT
@@ -299,59 +330,59 @@ func finish_battle(eid: int, b) -> String:
 	e["log"].append(lines[0])
 	if not dead.is_empty():
 		e["log"].append("[color=#8a2f1f]Полягли в бою: %s.[/color]" % ", ".join(dead))
-	stats["battles"] = int(stats.get("battles", 0)) + 1
+	G.stats["battles"] = int(G.stats.get("battles", 0)) + 1
 	if b.won:
-		stats["battles_won"] = int(stats.get("battles_won", 0)) + 1
+		G.stats["battles_won"] = int(G.stats.get("battles_won", 0)) + 1
 	e["waiting"] = false
-	sfx.emit("built" if b.won else "sad")
-	changed.emit()
+	G.sfx.emit("built" if b.won else "sad")
+	G.changed.emit()
 	return "\n".join(lines)
 
 
 func party_power(e: Dictionary) -> float:
 	var pw := 0.0
 	for pid in e["people"]:
-		var p = person_by_id(int(pid))
+		var p = G.liudy.person_by_id(int(pid))
 		if p == null:
 			continue
 		var m := 1.0
 		for t in p["traits"]:
-			m *= float(TRAITS[t].get("war", 1.0))
+			m *= float(G.TRAITS[t].get("war", 1.0))
 		pw += m
 	return pw
 
 
-func _finish_expedition(e: Dictionary) -> void:
+func finish_expedition(e: Dictionary) -> void:
 	expeditions.erase(e)
 	var lines: Array[String] = []
 	var party: Array = []
 	for pid in e["people"]:
-		var p = person_by_id(int(pid))
+		var p = G.liudy.person_by_id(int(pid))
 		if p != null:
 			party.append(p)
 	var title := ""
 	if e["kind"] == "trade":
 		var route: String = e.get("route", "solonyi")
-		var rt: Dictionary = ROUTES[route]
+		var rt: Dictionary = G.ROUTES[route]
 		title = "Валка повернулася: %s" % rt["name"]
 		var bonus := 1.0
 		for p in party:
 			if "pyiak" in p["traits"]:
-				bonus = float(TRAITS["pyiak"]["trade"])
+				bonus = float(G.TRAITS["pyiak"]["trade"])
 		var got := int(trade_value(e["cargo"], route) * float(e["mult"]) * bonus)
-		talers += got
-		stats["earned"] = int(stats["earned"]) + got
+		G.talers += got
+		G.stats["earned"] = int(G.stats["earned"]) + got
 		var parts: Array[String] = []
 		for r in e["cargo"]:
-			parts.append("%s ×%d" % [RES[r]["name"].to_lower(), int(e["cargo"][r])])
+			parts.append("%s ×%d" % [G.RES[r]["name"].to_lower(), int(e["cargo"][r])])
 		for l in e.get("log", []):
 			lines.append(l)
 		lines.append("Продали %s." % ", ".join(parts))
 		lines.append("Виторг: [b]%d талерів[/b]." % got)
 		var salt := int(round(float(rt["salt_per"]) * party.size() * clampf(float(e["mult"]), 0.5, 1.0)))
-		salt = mini(salt, maxi(0, storage() - int(res["salt"])))
+		salt = mini(salt, maxi(0, G.khutir.storage() - int(G.res["salt"])))
 		if salt > 0:
-			res["salt"] += salt
+			G.res["salt"] += salt
 			lines.append("Привезли солі: [b]%d[/b]." % salt)
 		if bonus > 1.0:
 			lines.append("Пияк у валці знав усіх корчмарів: +20%.")
@@ -364,7 +395,7 @@ func _finish_expedition(e: Dictionary) -> void:
 		var deaths := int(e["deaths"])
 		if not e.get("fought", false):
 			for p in party:
-				if p["kind"] != "hero" and randf() < 0.1 * safety * war_death_mult():
+				if p["kind"] != "hero" and randf() < 0.1 * safety * G.rada.war_death_mult():
 					deaths += 1
 		deaths = mini(deaths, maxi(0, party.size() - 1))
 		var dead_names: Array[String] = []
@@ -372,13 +403,13 @@ func _finish_expedition(e: Dictionary) -> void:
 		victims.shuffle()
 		for i in mini(deaths, victims.size()):
 			dead_names.append(victims[i]["name"])
-			_person_gone(victims[i], true)
-			people.erase(victims[i])
+			G.liudy.person_gone(victims[i], true)
+			G.people.erase(victims[i])
 			party.erase(victims[i])
-		var got := int(WAR_TALERS_PER * e["people"].size() * randf_range(0.7, 1.3) * float(e["mult"]) * war_mult())
+		var got := int(WAR_TALERS_PER * e["people"].size() * randf_range(0.7, 1.3) * float(e["mult"]) * G.rada.war_mult())
 		var vp: int = WAR_VPLYV_PER * e["people"].size()
-		talers += got
-		vplyv += vp
+		G.talers += got
+		G.vplyv += vp
 		for l in e.get("log", []):
 			lines.append(l)
 		lines.append("Здобич: [b]%d талерів[/b], вплив +%d." % [got, vp])
@@ -390,9 +421,9 @@ func _finish_expedition(e: Dictionary) -> void:
 			lines.append("[color=#8a2f1f]Не повернулися: %s. Вічна пам'ять.[/color]" % ", ".join(dead_names))
 	for p in party:
 		p["away"] = false
-	stats["expeditions"][e["kind"]] = int(stats["expeditions"].get(e["kind"], 0)) + 1
-	log_msg(title + ".")
-	popups.append({"type": "result", "title": title, "text": "\n".join(lines)})
-	sfx.emit("built")
-	popup_ready.emit()
-	changed.emit()
+	G.stats["expeditions"][e["kind"]] = int(G.stats["expeditions"].get(e["kind"], 0)) + 1
+	G.log_msg(title + ".")
+	G.popups.append({"type": "result", "title": title, "text": "\n".join(lines)})
+	G.sfx.emit("built")
+	G.popup_ready.emit()
+	G.changed.emit()

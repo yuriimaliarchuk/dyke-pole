@@ -121,11 +121,11 @@ func _next_popup() -> void:
 
 
 func _portrait(p: Dictionary, side := 96) -> Control:
-	var key := G.portrait_key(p)
+	var key := G.liudy.portrait_key(p)
 	if not _portraits.has(key):
 		_portraits[key] = load("res://assets/portraits/%s.png" % key)
 	var frame := PanelContainer.new()
-	var st := _style(Color("#1c150e"), TYPE_COL[G.person_type(p)], 12, 3, 3, 4)
+	var st := _style(Color("#1c150e"), TYPE_COL[G.liudy.person_type(p)], 12, 3, 3, 4)
 	frame.add_theme_stylebox_override("panel", st)
 	var tr := TextureRect.new()
 	tr.texture = _portraits[key]
@@ -293,7 +293,7 @@ func _apply_live(l: Array) -> void:
 
 func _tick_live() -> void:
 	_refresh_top()
-	var claim := G.goal_done() or G.deeds_ready() > 0
+	var claim := G.podii.goal_done() or G.podii.deeds_ready() > 0
 	nav_buttons["goals"].text = "Завдання •" if claim else "Завдання"
 	for l in live:
 		_apply_live(l)
@@ -333,7 +333,7 @@ func _clear(box: Control) -> void:
 ## Рядок «У коморі: …» для потрібних механіці ресурсів; повне — червоним.
 func _stock_line(keys: Array) -> String:
 	var parts: Array[String] = []
-	var cap := G.storage()
+	var cap := G.khutir.storage()
 	for r in keys:
 		var v: float = G.res[r]
 		var col := _hex(C_BAD) if v >= cap - 0.5 else _hex(C_TEXT)

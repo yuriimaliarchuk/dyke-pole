@@ -8,19 +8,19 @@ func _refresh_chip() -> void:
 		return
 	var t := ""
 	if tab == "map":
-		var nr = G.next_rank()
-		t = "%s · вплив %d%s   ·  ?" % [G.rank_name(), G.vplyv, (" / %d" % int(nr["vplyv"])) if nr != null else ""]
+		var nr = G.yarmarok.next_rank()
+		t = "%s · вплив %d%s   ·  ?" % [G.yarmarok.rank_name(), G.vplyv, (" / %d" % int(nr["vplyv"])) if nr != null else ""]
 	else:
-		var g = G.current_goal()
+		var g = G.podii.current_goal()
 		if g == null:
 			t = "Усі завдання виконано"
-		elif G.goal_done():
+		elif G.podii.goal_done():
 			t = "✓ %s — забрати нагороду" % g["title"]
 		else:
-			var pr := G.goal_progress(g)
+			var pr := G.podii.goal_progress(g)
 			t = "Завдання: %s · %d/%d" % [g["title"], pr[0], pr[1]]
 	chip.text = t
-	chip.add_theme_color_override("font_color", C_GOLD if tab == "khutir" and G.current_goal() != null and G.goal_done() else C_TEXT)
+	chip.add_theme_color_override("font_color", C_GOLD if tab == "khutir" and G.podii.current_goal() != null and G.podii.goal_done() else C_TEXT)
 	var w := minf(chip.get_theme_font("font").get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 44.0, 560.0)
 	chip.size = Vector2(w, 46)
 	chip.position = Vector2(16, TOP_H + AREA_H - 62)
@@ -29,8 +29,8 @@ func _refresh_chip() -> void:
 func _on_chip() -> void:
 	if tab == "map":
 		_show_map_legend()
-	elif G.current_goal() != null and G.goal_done():
-		G.claim_goal()
+	elif G.podii.current_goal() != null and G.podii.goal_done():
+		G.podii.claim_goal()
 	else:
 		_set_tab("goals")
 
@@ -38,7 +38,7 @@ func _on_chip() -> void:
 # ================= Завдання =================
 
 func _goal_card(box: VBoxContainer, compact: bool) -> void:
-	var g = G.current_goal()
+	var g = G.podii.current_goal()
 	if g == null:
 		box.add_child(_title("Усі завдання виконано", 28))
 		box.add_child(_label("Далі хутір і товариство — у твоїх руках.", 22, C_MUTED))
@@ -54,24 +54,24 @@ func _goal_card(box: VBoxContainer, compact: bool) -> void:
 	if rw.has("chervintsi"): parts.append("%d червінців" % int(rw["chervintsi"]))
 	if rw.has("vplyv"): parts.append("вплив +%d" % int(rw["vplyv"]))
 	box.add_child(_live(_label("", 22), func():
-		var pr := G.goal_progress(g)
+		var pr := G.podii.goal_progress(g)
 		return "Виконано %d / %d    ·    нагорода: %s" % [pr[0], pr[1], ", ".join(parts)]))
-	box.add_child(_live(_button("Забрати нагороду", func(): G.claim_goal()), Callable(), func(): return not G.goal_done()))
+	box.add_child(_live(_button("Забрати нагороду", func(): G.podii.claim_goal()), Callable(), func(): return not G.podii.goal_done()))
 	if compact:
 		box.add_child(_live(_label("", 19, C_MUTED), func():
-			if not G.any_on_shift():
+			if not G.liudy.any_on_shift():
 				return "Торкнись будівлі, щоб керувати нею."
-			return "Нова зміна через %s: на додаткових місцях зміниться настрій." % G.fmt_time(G.shift_end - G.clock)))
+			return "Нова зміна через %s: на додаткових місцях зміниться настрій." % G.fmt_time(G.chas.shift_end - G.clock)))
 
 
 ## Усі точки, де витрачаються червінці (цифри беруться з гри, щоб не розійтися з балансом).
 func _chervintsi_uses() -> String:
-	var k: Array = G.KHAR_COSTS
+	var k: Array = G.khutir.KHAR_COSTS
 	var lines: Array[String] = [
-		"• пришвидшити будову — по червінцю за кожні %d хвилин;" % int(G.SKIP_MIN_PER_CHERVINETS),
-		"• наповнити ставок, поле чи пасіку одразу — по %d за годину роботи;" % int(G.FILL_CHERV_PER_H),
+		"• пришвидшити будову — по червінцю за кожні %d хвилин;" % int(G.khutir.SKIP_MIN_PER_CHERVINETS),
+		"• наповнити ставок, поле чи пасіку одразу — по %d за годину роботи;" % int(G.khutir.FILL_CHERV_PER_H),
 		"• покликати характерника, щоб переробив землю, — уперше %d, далі %d, %d і дорожче;" % [int(k[0]), int(k[1]), int(k[2])],
-		"• покликати на ярмарку інших охочих до роботи — %d;" % G.REROLL_COST,
+		"• покликати на ярмарку інших охочих до роботи — %d;" % G.yarmarok.REROLL_COST,
 		"• прийняти ворожку з-за Дніпра — %d, та вона не до кожного йде." % int(G.PLACES["vorozhka"]["cost"]),
 	]
 	return "\n".join(lines)
@@ -104,20 +104,20 @@ func _goals_sheet() -> void:
 		bar.add_theme_stylebox_override("fill", _style(Color("#a8843e"), Color.TRANSPARENT, 6, 0, 0))
 		v.add_child(_live(bar, Callable()))
 		v.add_child(_live(_label("", 20), func():
-			var pr := G.deed_progress(dd)
+			var pr := G.podii.deed_progress(dd)
 			bar.max_value = pr[1]
 			bar.value = pr[0]
-			if G.deeds_claimed.has(did):
+			if G.podii.deeds_claimed.has(did):
 				return "Звершено"
 			return "%d / %d   ·   нагорода: %s" % [pr[0], pr[1], ", ".join(rp)]))
-		if not G.deeds_claimed.has(did):
-			v.add_child(_live(_button("Забрати нагороду", func(): G.claim_deed(did)), Callable(), func(): return not G.deed_done(dd)))
+		if not G.podii.deeds_claimed.has(did):
+			v.add_child(_live(_button("Забрати нагороду", func(): G.podii.claim_deed(did)), Callable(), func(): return not G.podii.deed_done(dd)))
 		sheet_box.add_child(card)
 	sheet_box.add_child(HSeparator.new())
 	sheet_box.add_child(_title("Виконано", 26))
-	for i in G.goal_index:
+	for i in G.podii.goal_index:
 		sheet_box.add_child(_label("•  " + G.GOALS[i]["title"], 22, C_MUTED))
-	if G.goal_index == 0:
+	if G.podii.goal_index == 0:
 		sheet_box.add_child(_label("Поки нічого.", 22, C_MUTED))
 	sheet_box.add_child(HSeparator.new())
 	sheet_box.add_child(_title("На що йдуть червінці", 28))

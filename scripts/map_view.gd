@@ -126,7 +126,7 @@ func _draw() -> void:
 	for id in data["places"]:
 		_draw_place(id)
 	_draw_ambient()
-	for e in G.expeditions:
+	for e in G.pokhody.expeditions:
 		_draw_expedition(e)
 
 
@@ -159,7 +159,7 @@ func _draw_paused_regions() -> void:
 func _draw_route(rid: String) -> void:
 	var pts: Array = data["routes"][rid]
 	var col: Color = ROUTE_COL.get(rid, INK)
-	var locked: bool = rid != "war" and G.route_reason(rid) != ""
+	var locked: bool = rid != "war" and G.pokhody.route_reason(rid) != ""
 	if locked:
 		col = Color(col, 0.35)
 	var dash := 14.0
@@ -403,7 +403,7 @@ func _gui_input(event: InputEvent) -> void:
 
 func _tap(pos: Vector2) -> void:
 	# валки й загони — першими
-	for e in G.expeditions:
+	for e in G.pokhody.expeditions:
 		if expedition_pos(e).distance_to(pos) < 34:
 			selected = "exp:%d" % int(e["id"])
 			place_tapped.emit(selected)

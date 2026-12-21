@@ -1,13 +1,103 @@
-extends "res://scripts/game_people.gd"
-## Січова рада: курені, старшини, політика партій, щоденна кампанія, вибори, посади й накази.
+extends RefCounted
+## Січова рада, основа: курені, старшини, політика партій, накази, вибори, посади.
+## Спільний стан (гроші, ресурси, люди, будівлі, час) — у G; інші системи — через G.<система>.
+
+var DUTY := 0.15                  # мито на митниці: частка товару (кошовий може змінити, див. duty())
+var YEAR_H := 4 * 168.0           # рік гри = 4 сезони = 4 тижні
+var ELECTION_WARN_H := 168.0      # попередження за тиждень
+var CAMPAIGN_H := 14 * 24.0       # висування й кампанія — останні два тижні циклу
+var AGITATE_VPLYV := 5
+var AGITATE_SHIFT := 15
+var TREAT_TALERS := 40
+var TREAT_HONEY := 5
+var TREAT_SHIFT := 25
+var BRIBE_TALERS := 120
+var BRIBE_SHIFT := 45
+var BRIBE_RISK := 0.25
+var PROMISE_SHIFT := 35
+var KUREN_COOLDOWN_H := 24.0
+var ENVOY_SHIFT := 12
+var NPC_SPEND := 20               # кандидат витрачає на день, щоб схилити курінь
+var NPC_SHIFT := 10
+var ENDORSE_VPLYV := 10
+var DEAL_MIN_HONOR := 25.0
+var CANDIDATE_RANK := 2           # «Знатний товариш»
+var KOSH_VPLYV := 40
+var TREASURY_TAKE := 150
+var TREASURY_RISK := 0.35
+const POSTS := ["kosh", "suddia", "pysar", "osavul", "skarb", "oboz"]
+var kurens: Array = []              # [{id, name, kozaks, party, strength, cand, cool_until, promise, grudge}]
+var npcs: Array = []                # старшини: [{id, name, party, trait, rel, funds}]
+var posts := {}                     # посада -> "player" / id старшини / "otaman:<курінь>" / ""
+var candidates: Array = []          # id кандидатів цього циклу ("player" — ти)
+var stance := {"kind": "none", "cand": "", "deal": "", "paid": 0}   # роль гравця в циклі
+var honor := 50.0                   # честь
+var my_party := ""                  # твоя партія, якщо балотуєшся сам
+var kosh_party := "volia"           # партія чинного кошового
+var election_at := 0.0
+var election_warned := false
+var nominated := false              # чи вже висунули кандидатів цього циклу
+var decree := {"id": "", "until": 0.0, "season": -1}
+var duty_free_until := 0.0
+var pending_appoint: Array = []     # посади, які гравець-кошовий ще має роздати
+var _envoy_acc := 0.0
+var candidate := false              # чи балотується гравець (похідне від candidates)
+var is_kosh := false            # [{cell: [x,y], until: clock}] — корчування своїми силами                      # що їсть хутір зараз (рецепт), "" — без бонусу
+
+# ================= Стан системи: нова гра, сейв =================
+
+func reset() -> void:
+	_reset_sich()
+
+
+func save_state() -> Dictionary:
+	return {"kurens": kurens, "npcs": npcs, "posts": posts, "candidates": candidates, "stance": stance, "honor": honor,
+		"my_party": my_party, "kosh_party": kosh_party, "election_at": election_at, "election_warned": election_warned,
+		"nominated": nominated, "decree": decree, "duty_free_until": duty_free_until, "pending_appoint": pending_appoint,
+		"envoy_acc": _envoy_acc}
+
+
+func load_state(rd: Dictionary) -> void:
+	kurens = rd["kurens"]
+	for k in kurens:
+		k["kozaks"] = int(k["kozaks"]); k["strength"] = int(k["strength"])
+	npcs = rd["npcs"]
+	for n in npcs:
+		n["rel"] = int(n["rel"]); n["funds"] = int(n["funds"])
+	posts = rd["posts"]; candidates = rd["candidates"]; stance = rd["stance"]; honor = float(rd["honor"])
+	stance["paid"] = int(stance["paid"])
+	my_party = rd["my_party"]; kosh_party = rd["kosh_party"]; election_at = float(rd["election_at"])
+	election_warned = bool(rd["election_warned"]); nominated = bool(rd["nominated"]); decree = rd["decree"]
+	decree["season"] = int(decree["season"])
+	duty_free_until = float(rd["duty_free_until"]); pending_appoint = rd["pending_appoint"]
+	_envoy_acc = float(rd["envoy_acc"])
+	_sync_flags()
+
+func has_post(p: String) -> bool:
+	return posts.get(p, "") == "player"
+
+
+func _season_decree(id: String) -> bool:
+	return decree["id"] == id and G.clock < float(decree["until"])
+
+
+func politics_lad() -> float:
+	var t := 0.0
+	if has_post("suddia"):
+		t += 5.0
+	if _season_decree("mir"):
+		t += 8.0
+	return t
+
 
 # ================= Рада й вибори кошового =================
 # Цикл — рік гри (4 тижні). Тижні 1–2: посади працюють, кошовий видає накази.
 # Тижні 3–4: висування кандидатів, угоди й кампанія. Потім рада.
 
+
 func _reset_sich() -> void:
 	kurens = []
-	for k in SICH.get("kurens", []):
+	for k in G.SICH.get("kurens", []):
 		var kk: Dictionary = k.duplicate(true)
 		kk["cool_until"] = 0.0
 		kk["cand"] = ""
@@ -15,10 +105,10 @@ func _reset_sich() -> void:
 		kk["grudge"] = false
 		kurens.append(kk)
 	npcs = []
-	var names: Array = SICH.get("npc_names", []).duplicate()
+	var names: Array = G.SICH.get("npc_names", []).duplicate()
 	names.shuffle()
 	var plist := ["volia", "volia", "volia", "korona", "korona", "porta", "porta", "moskva", "moskva", "volia", "korona", "porta"]
-	var tlist: Array = SICH.get("traits", {}).keys()
+	var tlist: Array = G.SICH.get("traits", {}).keys()
 	for i in mini(12, names.size()):
 		npcs.append({"id": "npc%d" % i, "name": names[i], "party": plist[i], "trait": tlist[i % tlist.size()],
 			"rel": 0, "funds": 60})
@@ -39,7 +129,7 @@ func _reset_sich() -> void:
 	honor = 50.0
 	my_party = ""
 	kosh_party = "volia"
-	election_at = clock + YEAR_H * 3600.0
+	election_at = G.clock + YEAR_H * 3600.0
 	election_warned = false
 	nominated = false
 	decree = {"id": "", "until": 0.0, "season": -1}
@@ -72,7 +162,7 @@ func npc_by_id(id: String) -> Variant:
 
 
 func party_name(p: String) -> String:
-	return SICH["parties"][p]["name"]
+	return G.SICH["parties"][p]["name"]
 
 
 func kuren_by_id(id: String) -> Variant:
@@ -109,7 +199,7 @@ func player_posts() -> Array:
 
 
 func phase() -> String:
-	return "campaign" if clock >= election_at - CAMPAIGN_H * 3600.0 else "between"
+	return "campaign" if G.clock >= election_at - CAMPAIGN_H * 3600.0 else "between"
 
 
 ## Сила агітації залежить від честі: 50 — звичайна, 100 — у 1.4 раза сильніша, 0 — у 0.6.
@@ -119,11 +209,11 @@ func honor_mult() -> float:
 
 func _honor(d: float, why: String) -> void:
 	honor = clampf(honor + d, 0.0, 100.0)
-	log_msg("Честь %+d: %s." % [int(d), why])
+	G.log_msg("Честь %+d: %s." % [int(d), why])
 
 
 func duty() -> float:
-	if clock < duty_free_until:
+	if G.clock < duty_free_until:
 		return 0.0
 	match kosh_party:
 		"porta": return 0.05
@@ -174,7 +264,7 @@ func event_bonus() -> float:
 
 
 func _envoy_visit() -> void:
-	var w: Dictionary = SICH["envoys"]
+	var w: Dictionary = G.SICH["envoys"]
 	var r := randf()
 	var acc := 0.0
 	var party := "moskva"
@@ -191,7 +281,7 @@ func _envoy_visit() -> void:
 				return
 	var k: Dictionary = kurens[randi() % kurens.size()]
 	_shift_party(k, party, ENVOY_SHIFT)
-	log_msg(SICH["envoy_lines"][party] % k["name"])
+	G.log_msg(G.SICH["envoy_lines"][party] % k["name"])
 
 
 ## Схильність куреня до партії (між виборами).
@@ -287,12 +377,12 @@ func nominate() -> void:
 	var lines: Array[String] = ["На Січі висунули кандидатів у кошові:"]
 	for c in candidates:
 		var n: Dictionary = npc_by_id(c)
-		lines.append("• %s — %s, %s" % [n["name"], party_name(n["party"]).to_lower(), SICH["traits"][n["trait"]]["name"]])
+		lines.append("• %s — %s, %s" % [n["name"], party_name(n["party"]).to_lower(), G.SICH["traits"][n["trait"]]["name"]])
 	lines.append("\nДо ради два тижні. Можна фінансувати кандидата, підтримати фаворита або, якщо маєш звання, висунутися самому.")
-	popups.append({"type": "result", "title": "Висування кандидатів", "text": "\n".join(lines)})
-	popup_ready.emit()
+	G.popups.append({"type": "result", "title": "Висування кандидатів", "text": "\n".join(lines)})
+	G.popup_ready.emit()
 	_sync_flags()
-	changed.emit()
+	G.changed.emit()
 
 
 ## Голоси за кандидатів, якби рада була сьогодні.
@@ -309,14 +399,13 @@ func tally() -> Dictionary:
 ## Схильність куреня між виборами (за партіями).
 func party_tally() -> Dictionary:
 	var t := {}
-	for p in SICH["parties"]:
+	for p in G.SICH["parties"]:
 		t[p] = 0
 	for k in kurens:
 		t[k["party"]] = int(t[k["party"]]) + int(k["kozaks"])
 	return t
-
-
 # ---------- Рада ----------
+
 
 func hold_election() -> void:
 	if not nominated:
@@ -341,7 +430,7 @@ func hold_election() -> void:
 			win = c
 	var lines: Array[String] = ["Курені кидали шапки, кричали й сперечалися до ночі."]
 	for c in candidates:
-		lines.append("%s (%s) — %d козаків" % [holder_name(c).capitalize() if c == "player" else holder_name(c), SICH["parties"][cand_party(c)]["short"], int(votes[c])])
+		lines.append("%s (%s) — %d козаків" % [holder_name(c).capitalize() if c == "player" else holder_name(c), G.SICH["parties"][cand_party(c)]["short"], int(votes[c])])
 	lines.append("")
 	kosh_party = cand_party(win)
 	var old_posts := posts.duplicate()
@@ -352,39 +441,39 @@ func hold_election() -> void:
 	if win == "player":
 		lines.append("[b]Тебе обрали кошовим отаманом![/b] Вплив +%d, Кіш дарує 20 червінців." % KOSH_VPLYV)
 		lines.append("Тепер роздай посади старшині — і пам'ятай, кому що обіцяв.")
-		vplyv += KOSH_VPLYV
-		chervintsi += 20
+		G.vplyv += KOSH_VPLYV
+		G.chervintsi += 20
 		pending_appoint = POSTS.slice(1)
 	else:
 		var wn: Dictionary = npc_by_id(win)
-		lines.append("[b]Кошовий — %s[/b] (%s, %s)." % [wn["name"], party_name(wn["party"]).to_lower(), SICH["traits"][wn["trait"]]["name"]])
-		lines.append(SICH["parties"][wn["party"]]["policy"])
+		lines.append("[b]Кошовий — %s[/b] (%s, %s)." % [wn["name"], party_name(wn["party"]).to_lower(), G.SICH["traits"][wn["trait"]]["name"]])
+		lines.append(G.SICH["parties"][wn["party"]]["policy"])
 		_npc_appoint(win, lines)
 	if kosh_party == "moskva":
 		lines.append("\nНа Січі запахло чужим. Багато хто цього не забуде.")
 	# що було обіцяно куреням, але не дано — запам'ятають
-	election_at = clock + YEAR_H * 3600.0
+	election_at = G.clock + YEAR_H * 3600.0
 	election_warned = false
 	nominated = false
 	candidates = []
 	_sync_flags()
-	log_msg("Рада обрала кошового: %s." % holder_name(win))
-	sfx.emit("event")
-	popups.append({"type": "result", "title": "Рада обрала кошового", "text": "\n".join(lines)})
-	popup_ready.emit()
+	G.log_msg("Рада обрала кошового: %s." % holder_name(win))
+	G.sfx.emit("event")
+	G.popups.append({"type": "result", "title": "Рада обрала кошового", "text": "\n".join(lines)})
+	G.popup_ready.emit()
 	if win == "player":
-		popups.append({"type": "appoint"})
-		popup_ready.emit()
+		G.popups.append({"type": "appoint"})
+		G.popup_ready.emit()
 	else:
 		_break_promises()
 		stance = {"kind": "none", "cand": "", "deal": "", "paid": 0}
-	changed.emit()
+	G.changed.emit()
 
 
 ## Кошовий-старшина роздає посади: угоду з гравцем виконує залежно від риси, решту — своїм.
 func _npc_appoint(win: String, lines: Array[String]) -> void:
 	var wn: Dictionary = npc_by_id(win)
-	var tr: Dictionary = SICH["traits"][wn["trait"]]
+	var tr: Dictionary = G.SICH["traits"][wn["trait"]]
 	var me_post := ""
 	if stance["kind"] == "sponsor" and stance["cand"] == win:
 		var keep := float(tr["keep"]) * (1.0 if honor >= DEAL_MIN_HONOR else 0.5)
@@ -394,23 +483,23 @@ func _npc_appoint(win: String, lines: Array[String]) -> void:
 					me_post = "pending"
 					lines.append("\n%s дотримав слова: обирай посаду на Коші." % wn["name"])
 				"duty":
-					duty_free_until = clock + YEAR_H * 3600.0
+					duty_free_until = G.clock + YEAR_H * 3600.0
 					lines.append("\n%s дотримав слова: рік твої валки минають митниці без мита." % wn["name"])
 				"vplyv":
-					vplyv += 30
+					G.vplyv += 30
 					lines.append("\n%s дотримав слова: вплив +30." % wn["name"])
 			wn["rel"] = int(wn["rel"]) + 10
 		else:
 			lines.append("\n%s узяв твої гроші й забув про угоду. Таких на Січі називають по-різному." % wn["name"])
 			wn["rel"] = int(wn["rel"]) - 20
 	elif stance["kind"] == "endorse" and stance["cand"] == win:
-		vplyv += 15
+		G.vplyv += 15
 		lines.append("\nТвій кандидат переміг: вплив +15.")
 		if randf() < 0.5:
 			posts["oboz"] = "player"
 			lines.append("%s пам'ятає підтримку й робить тебе обозним." % wn["name"])
 	elif stance["kind"] == "self":
-		vplyv = maxi(0, vplyv - 10)
+		G.vplyv = maxi(0, G.vplyv - 10)
 		lines.append("\nТебе не обрали: вплив −10.")
 	elif stance["kind"] == "sponsor" and stance["cand"] != win:
 		if wn["trait"] == "mstyvyi":
@@ -427,8 +516,8 @@ func _npc_appoint(win: String, lines: Array[String]) -> void:
 		posts[p] = pick
 		used.append(pick)
 	if me_post == "pending":
-		popups.append({"type": "choose_post"})
-		popup_ready.emit()
+		G.popups.append({"type": "choose_post"})
+		G.popup_ready.emit()
 
 
 ## Гравець обрав посаду за угодою: старшина з неї йде.
@@ -436,8 +525,8 @@ func take_post(p: String) -> void:
 	if not p in POSTS or p == "kosh":
 		return
 	posts[p] = "player"
-	log_msg("Ти тепер — %s." % SICH["posts"][p]["name"].to_lower())
-	changed.emit()
+	G.log_msg("Ти тепер — %s." % G.SICH["posts"][p]["name"].to_lower())
+	G.changed.emit()
 
 
 ## Гравець-кошовий призначає на посаду: старшину, отамана, якому обіцяв, або себе не може.
@@ -454,7 +543,7 @@ func appoint(p: String, who: String) -> void:
 	if pending_appoint.is_empty():
 		_break_promises()
 		stance = {"kind": "none", "cand": "", "deal": "", "paid": 0}
-	changed.emit()
+	G.changed.emit()
 
 
 func appoint_options() -> Array:
@@ -474,13 +563,12 @@ func _break_promises() -> void:
 			k["promise"] = false
 			k["grudge"] = true
 			_honor(-10, "не дав обіцяної посади (%s курінь)" % k["name"])
-			log_msg("[color=#e88b6c]%s курінь пам'ятає порушену обіцянку.[/color]" % k["name"])
-
-
+			G.log_msg("[color=#e88b6c]%s курінь пам'ятає порушену обіцянку.[/color]" % k["name"])
 # ---------- Влада посад ----------
 
+
 func buy_post_price(p: String) -> int:
-	var price := int(SICH["posts"][p]["price"])
+	var price := int(G.SICH["posts"][p]["price"])
 	var k = npc_by_id(posts.get("kosh", ""))
 	if k != null and k["trait"] == "zhadibnyi":
 		price = int(price * 0.7)
@@ -501,7 +589,7 @@ func buy_post_reason(p: String) -> String:
 		return "%s посадами не торгує" % k["name"]
 	if int(k["rel"]) < -10:
 		return "%s і слухати тебе не хоче" % k["name"]
-	if talers < buy_post_price(p):
+	if G.talers < buy_post_price(p):
 		return "Треба %d тал." % buy_post_price(p)
 	return ""
 
@@ -509,48 +597,48 @@ func buy_post_reason(p: String) -> String:
 func buy_post(p: String) -> void:
 	if buy_post_reason(p) != "":
 		return
-	talers -= buy_post_price(p)
+	G.talers -= buy_post_price(p)
 	posts[p] = "player"
 	_honor(-5, "купив посаду")
-	sfx.emit("coin")
-	changed.emit()
+	G.sfx.emit("coin")
+	G.changed.emit()
 
 
 func take_treasury() -> void:
 	if not has_post("skarb"):
 		return
-	talers += TREASURY_TAKE
+	G.talers += TREASURY_TAKE
 	if randf() < TREASURY_RISK:
 		_honor(-20, "спіймали на крадіжці з казни")
 		posts["skarb"] = _npc_of_party(kosh_party, posts.values())
-		popups.append({"type": "result", "title": "Злодій у скарбниці",
+		G.popups.append({"type": "result", "title": "Злодій у скарбниці",
 			"text": "Писар перерахував казну й не дорахувався. Тебе прогнали з посади скарбничого. Гроші лишилися в тебе, а от честь — ні."})
-		popup_ready.emit()
+		G.popup_ready.emit()
 	else:
-		log_msg("Ти взяв з казни %d тал. Ніхто не помітив. Поки що." % TREASURY_TAKE)
-	sfx.emit("coin")
-	changed.emit()
+		G.log_msg("Ти взяв з казни %d тал. Ніхто не помітив. Поки що." % TREASURY_TAKE)
+	G.sfx.emit("coin")
+	G.changed.emit()
 
 
 func decree_reason() -> String:
 	if not is_kosh:
 		return "Накази видає кошовий"
-	if int(decree.get("season", -1)) == season_idx:
+	if int(decree.get("season", -1)) == G.sezony.season_idx:
 		return "Цього сезону наказ уже був"
 	return ""
 
 
 func issue_decree(id: String) -> void:
-	if decree_reason() != "" or not SICH["decrees"].has(id):
+	if decree_reason() != "" or not G.SICH["decrees"].has(id):
 		return
-	decree = {"id": id, "until": season_end, "season": season_idx}
+	decree = {"id": id, "until": G.sezony.season_end, "season": G.sezony.season_idx}
 	match id:
 		"podatok":
-			talers += 150
+			G.talers += 150
 			_honor(-5, "податок з куренів")
 		"mir":
 			for k in kurens:
 				if k["party"] == my_party:
 					k["strength"] = mini(100, int(k["strength"]) + 5)
-	log_msg("Наказ кошового: %s." % SICH["decrees"][id]["name"])
-	changed.emit()
+	G.log_msg("Наказ кошового: %s." % G.SICH["decrees"][id]["name"])
+	G.changed.emit()

@@ -87,45 +87,45 @@ func _open_dev() -> void:
 	for x in SPEEDS:
 		var xx: float = x
 		sp.append(_dev_btn("×%d" % int(x), func(): G.speed = xx, false, G.speed == x))
-	sp.append(_dev_btn("+1 год", func(): G.advance(3600.0)))
-	sp.append(_dev_btn("+1 доба", func(): G.advance(24 * 3600.0)))
+	sp.append(_dev_btn("+1 год", func(): G.chas.advance(3600.0)))
+	sp.append(_dev_btn("+1 доба", func(): G.chas.advance(24 * 3600.0)))
 	sec.call("Час", sp)
 	sec.call("Гроші й вплив", [
-		_dev_btn("+100 тал.", func(): G.dev_add("talers", 100)),
-		_dev_btn("+1000 тал.", func(): G.dev_add("talers", 1000)),
-		_dev_btn("+10 червінців", func(): G.dev_add("chervintsi", 10)),
-		_dev_btn("+100 червінців", func(): G.dev_add("chervintsi", 100)),
-		_dev_btn("+50 впливу", func(): G.dev_add("vplyv", 50)),
-		_dev_btn("+500 впливу", func(): G.dev_add("vplyv", 500)),
+		_dev_btn("+100 тал.", func(): G.dev.dev_add("talers", 100)),
+		_dev_btn("+1000 тал.", func(): G.dev.dev_add("talers", 1000)),
+		_dev_btn("+10 червінців", func(): G.dev.dev_add("chervintsi", 10)),
+		_dev_btn("+100 червінців", func(): G.dev.dev_add("chervintsi", 100)),
+		_dev_btn("+50 впливу", func(): G.dev.dev_add("vplyv", 50)),
+		_dev_btn("+500 впливу", func(): G.dev.dev_add("vplyv", 500)),
 	])
 	sec.call("Ресурси й люди", [
-		_dev_btn("Повна комора", func(): G.dev_fill_storage()),
-		_dev_btn("+100 дерева", func(): G.dev_add("wood", 100)),
-		_dev_btn("+50 пороху", func(): G.dev_add("powder", 50)),
-		_dev_btn("+200 припасів", func(): G.dev_add("pryp", 200)),
-		_dev_btn("+козак", func(): G.dev_add_person("kozak"), G.free_housing() <= 0),
-		_dev_btn("Вилікувати всіх", func(): G.dev_heal()),
+		_dev_btn("Повна комора", func(): G.dev.dev_fill_storage()),
+		_dev_btn("+100 дерева", func(): G.dev.dev_add("wood", 100)),
+		_dev_btn("+50 пороху", func(): G.dev.dev_add("powder", 50)),
+		_dev_btn("+200 припасів", func(): G.dev.dev_add("pryp", 200)),
+		_dev_btn("+козак", func(): G.dev.dev_add_person("kozak"), G.liudy.free_housing() <= 0),
+		_dev_btn("Вилікувати всіх", func(): G.dev.dev_heal()),
 	])
-	sec.call("Лад і лихо  (лад %d, лихо %d)" % [int(G.lad), int(G.lyho)], [
-		_dev_btn("Лад +20", func(): G.dev_add("lad", 20)),
-		_dev_btn("Лад −20", func(): G.dev_add("lad", -20)),
-		_dev_btn("Лихо +20", func(): G.dev_add("lyho", 20)),
-		_dev_btn("Лихо скинути", func(): G.dev_add("lyho", -100)),
+	sec.call("Лад і лихо  (лад %d, лихо %d)" % [int(G.lad), int(G.lykho.lyho)], [
+		_dev_btn("Лад +20", func(): G.dev.dev_add("lad", 20)),
+		_dev_btn("Лад −20", func(): G.dev.dev_add("lad", -20)),
+		_dev_btn("Лихо +20", func(): G.dev.dev_add("lyho", 20)),
+		_dev_btn("Лихо скинути", func(): G.dev.dev_add("lyho", -100)),
 	])
-	var wexp = G.dev_war_expedition()
+	var wexp = G.dev.dev_war_expedition()
 	sec.call("Бої (тренувальний бій — люди з хутора, без наслідків)", [
 		# _dev_go("Бій: роз'їзд", func(): _show_battle_choice(-1, "rozizd"), G.dev_battle_party().is_empty()),
 		_dev_go("Тренувальний бій…", func(): _test_setup_open()),
-		_dev_btn("Вигляд бою: " + ("2D" if G.flags.get("battle_2d", false) else "3D"), func(): G.flags["battle_2d"] = not G.flags.get("battle_2d", false)),
+		_dev_btn("Вигляд бою: " + ("2D" if G.chas.flags.get("battle_2d", false) else "3D"), func(): G.chas.flags["battle_2d"] = not G.chas.flags.get("battle_2d", false)),
 		# _dev_go("Бій: чамбул", func(): _show_battle_choice(-1, "chambul"), G.dev_battle_party().is_empty()),
-		_dev_go("Бій у поході зараз", func(): G.dev_battle_now(), wexp == null),
-		_dev_go("Завершити походи", func(): G.dev_finish_expeditions(), G.expeditions.is_empty()),
+		_dev_go("Бій у поході зараз", func(): G.dev.dev_battle_now(), wexp == null),
+		_dev_go("Завершити походи", func(): G.dev.dev_finish_expeditions(), G.pokhody.expeditions.is_empty()),
 	])
 	sec.call("Події", [
-		_dev_go("Подія на хуторі", func(): G.force_event()),
-		_dev_go("Подія ради", func(): G.dev_pevent(), G.pevent_pool().is_empty()),
+		_dev_go("Подія на хуторі", func(): G.dev.force_event()),
+		_dev_go("Подія ради", func(): G.dev.dev_pevent(), G.rada.pevent_pool().is_empty()),
 		_dev_go("Висування", func():
-			G.election_at = G.clock + G.CAMPAIGN_H * 3600.0
-			G.nominate()),
-		_dev_go("Рада зараз", func(): G.hold_election()),
+			G.rada.election_at = G.clock + G.rada.CAMPAIGN_H * 3600.0
+			G.rada.nominate()),
+		_dev_go("Рада зараз", func(): G.rada.hold_election()),
 	])

@@ -1,45 +1,52 @@
-extends "res://scripts/game_rada.gd"
-## Щоденний хід кампанії, гравець у виборах (кандидат, спонсор, угоди, агітація) і події ради між виборами.
+extends "res://scripts/systems/rada_core.gd"
+## Січова рада: щоденний хід кампанії, гравець у виборах (кандидат, спонсор, угоди, агітація), події ради.
+## Це одна система G.rada, розкладена на два файли: rada_core.gd (основа) і цей.
+## Спільний стан (гроші, ресурси, люди, будівлі, час) — у G; інші системи — через G.<система>.
+## Свій стан система зберігає й відновлює сама: save_state() / load_state().
+
+const SWAY := {"talk": "Агітувати", "treat": "Пригостити", "bribe": "Підкупити отамана", "promise": "Пообіцяти посаду"}
+var PEVENT_CHANCE_DAY := 0.3
+
 
 # ---------- Фази й щоденне ----------
 
-func _tick_politics(h: float) -> void:
+
+func tick_politics(h: float) -> void:
 	_envoy_acc += h
 	while _envoy_acc >= 24.0:
 		_envoy_acc -= 24.0
 		_daily_politics()
 	if not nominated and phase() == "campaign":
 		nominate()
-	if not election_warned and clock >= election_at - ELECTION_WARN_H * 3600.0:
+	if not election_warned and G.clock >= election_at - ELECTION_WARN_H * 3600.0:
 		election_warned = true
-		popups.append({"type": "result", "title": "Скликають раду",
+		G.popups.append({"type": "result", "title": "Скликають раду",
 			"text": "За тиждень на Січі вибиратимуть кошового. Курені шумлять, кандидати сиплють грішми.\n\nЧас вирішити, з ким ти."})
-		popup_ready.emit()
-	if clock >= election_at:
+		G.popup_ready.emit()
+	if G.clock >= election_at:
 		hold_election()
 
 
 func _daily_politics() -> void:
-	_daily_lyho()
+	G.lykho.daily_lyho()
 	_maybe_pevent()
 	if kosh_party == "moskva":
-		add_lyho(1.0)
+		G.lykho.add_lyho(1.0)
 	if has_post("skarb"):
-		talers += 20
+		G.talers += 20
 	if has_post("pysar"):
-		vplyv += 3
+		G.vplyv += 3
 	_envoy_visit()
 	if phase() == "campaign" and nominated:
 		_npc_campaign()
-
-
 # ---------- Роль гравця ----------
 
+
 func set_my_party(p: String) -> void:
-	if not SICH["parties"].has(p) or not SICH["parties"][p]["player"] or candidate:
+	if not G.SICH["parties"].has(p) or not G.SICH["parties"][p]["player"] or candidate:
 		return
 	my_party = p
-	changed.emit()
+	G.changed.emit()
 
 
 func candidate_reason() -> String:
@@ -51,8 +58,8 @@ func candidate_reason() -> String:
 		return "Ти вже обрав роль у цих виборах"
 	if my_party == "":
 		return "Спершу обери свою партію"
-	if rank_index() < CANDIDATE_RANK:
-		return "Балотуються зі званням «%s»" % RANKS[CANDIDATE_RANK]["name"]
+	if G.rank_index() < CANDIDATE_RANK:
+		return "Балотуються зі званням «%s»" % G.RANKS[CANDIDATE_RANK]["name"]
 	return ""
 
 
@@ -62,8 +69,8 @@ func become_candidate() -> void:
 	candidates.append("player")
 	stance = {"kind": "self", "cand": "player", "deal": "", "paid": 0}
 	_sync_flags()
-	log_msg("Ти висунувся в кошові від партії «%s»." % party_name(my_party))
-	changed.emit()
+	G.log_msg("Ти висунувся в кошові від партії «%s»." % party_name(my_party))
+	G.changed.emit()
 
 
 func sponsor_reason(cand: String, amount: int) -> String:
@@ -73,7 +80,7 @@ func sponsor_reason(cand: String, amount: int) -> String:
 		return "Такого кандидата нема"
 	if stance["kind"] != "none" and not (stance["kind"] == "sponsor" and stance["cand"] == cand):
 		return "Ти вже обрав роль у цих виборах"
-	if talers < amount:
+	if G.talers < amount:
 		return "Треба %d тал." % amount
 	if honor < DEAL_MIN_HONOR:
 		return "З тобою не домовляються: честі замало"
@@ -84,15 +91,15 @@ func sponsor_reason(cand: String, amount: int) -> String:
 func sponsor(cand: String, amount: int, deal: String) -> void:
 	if sponsor_reason(cand, amount) != "":
 		return
-	talers -= amount
+	G.talers -= amount
 	var n: Dictionary = npc_by_id(cand)
 	n["funds"] = int(n["funds"]) + amount
 	n["rel"] = int(n["rel"]) + amount / 10
 	stance = {"kind": "sponsor", "cand": cand, "deal": deal if stance["kind"] != "sponsor" else stance["deal"],
 		"paid": int(stance.get("paid", 0)) + amount}
-	log_msg("Ти дав %s %d тал. на кампанію. Угода: %s." % [n["name"], amount, SICH["deals"][stance["deal"]]["name"]])
-	sfx.emit("coin")
-	changed.emit()
+	G.log_msg("Ти дав %s %d тал. на кампанію. Угода: %s." % [n["name"], amount, G.SICH["deals"][stance["deal"]]["name"]])
+	G.sfx.emit("coin")
+	G.changed.emit()
 
 
 func endorse_reason(cand: String) -> String:
@@ -100,7 +107,7 @@ func endorse_reason(cand: String) -> String:
 		return "Кандидатів ще не висунули"
 	if stance["kind"] != "none":
 		return "Ти вже обрав роль у цих виборах"
-	if vplyv < ENDORSE_VPLYV:
+	if G.vplyv < ENDORSE_VPLYV:
 		return "Треба %d впливу" % ENDORSE_VPLYV
 	return ""
 
@@ -109,7 +116,7 @@ func endorse_reason(cand: String) -> String:
 func endorse(cand: String) -> void:
 	if endorse_reason(cand) != "":
 		return
-	vplyv -= ENDORSE_VPLYV
+	G.vplyv -= ENDORSE_VPLYV
 	stance = {"kind": "endorse", "cand": cand, "deal": "", "paid": 0}
 	var n: Dictionary = npc_by_id(cand)
 	n["rel"] = int(n["rel"]) + 10
@@ -117,15 +124,12 @@ func endorse(cand: String) -> void:
 	ks.shuffle()
 	for i in 2:
 		_shift_cand(ks[i], cand, int(10 * honor_mult()))
-	log_msg("Ти публічно підтримав %s." % n["name"])
-	changed.emit()
+	G.log_msg("Ти публічно підтримав %s." % n["name"])
+	G.changed.emit()
 
 
 func ally() -> String:
 	return stance["cand"] if stance["kind"] != "none" else ""
-
-
-const SWAY := {"talk": "Агітувати", "treat": "Пригостити", "bribe": "Підкупити отамана", "promise": "Пообіцяти посаду"}
 
 
 func promises_made() -> int:
@@ -144,19 +148,19 @@ func sway_reason(kid: String, mode: String) -> String:
 		return "Кампанія — за два тижні до ради"
 	if ally() == "":
 		return "Спершу обери, за кого ти"
-	if clock < float(k.get("cool_until", 0.0)):
-		return "Курінь ще пам'ятає твій прихід: %s" % fmt_time(float(k["cool_until"]) - clock)
+	if G.clock < float(k.get("cool_until", 0.0)):
+		return "Курінь ще пам'ятає твій прихід: %s" % G.fmt_time(float(k["cool_until"]) - G.clock)
 	if k["cand"] == ally() and int(k["strength"]) >= 100:
 		return "Курінь і так твердо за вашого"
 	match mode:
 		"talk":
-			if vplyv < AGITATE_VPLYV:
+			if G.vplyv < AGITATE_VPLYV:
 				return "Треба %d впливу" % AGITATE_VPLYV
 		"treat":
-			if talers < TREAT_TALERS or res["honey"] < TREAT_HONEY:
+			if G.talers < TREAT_TALERS or G.res["honey"] < TREAT_HONEY:
 				return "Треба %d тал. і %d меду" % [TREAT_TALERS, TREAT_HONEY]
 		"bribe":
-			if talers < BRIBE_TALERS:
+			if G.talers < BRIBE_TALERS:
 				return "Треба %d тал." % BRIBE_TALERS
 		"promise":
 			if stance["kind"] != "self":
@@ -178,16 +182,16 @@ func sway(kid: String, mode: String) -> String:
 	var txt := ""
 	match mode:
 		"talk":
-			vplyv -= AGITATE_VPLYV
+			G.vplyv -= AGITATE_VPLYV
 			amt = AGITATE_SHIFT
 			txt = "Поговорили з отаманом."
 		"treat":
-			talers -= TREAT_TALERS
-			res["honey"] -= TREAT_HONEY
+			G.talers -= TREAT_TALERS
+			G.res["honey"] -= TREAT_HONEY
 			amt = TREAT_SHIFT
 			txt = "Пригостили курінь медом."
 		"bribe":
-			talers -= BRIBE_TALERS
+			G.talers -= BRIBE_TALERS
 			amt = BRIBE_SHIFT
 			var risk := BRIBE_RISK * (0.5 if has_post("pysar") else 1.0)
 			if randf() < risk:
@@ -199,12 +203,12 @@ func sway(kid: String, mode: String) -> String:
 				for i in 2:
 					if ks[i]["cand"] == who:
 						ks[i]["strength"] = maxi(0, int(ks[i]["strength"]) - 10)
-				k["cool_until"] = clock + KUREN_COOLDOWN_H * 3600.0
+				k["cool_until"] = G.clock + KUREN_COOLDOWN_H * 3600.0
 				var msg := "%s курінь: підкуп викрили! Отаман кричав на всю Січ, що його хотіли купити. Гроші пропали, честь −15, кілька куренів відвернулися." % k["name"]
-				popups.append({"type": "result", "title": "Скандал на Січі", "text": msg})
-				popup_ready.emit()
-				log_msg("[color=#e88b6c]%s[/color]" % msg)
-				changed.emit()
+				G.popups.append({"type": "result", "title": "Скандал на Січі", "text": msg})
+				G.popup_ready.emit()
+				G.log_msg("[color=#e88b6c]%s[/color]" % msg)
+				G.changed.emit()
 				return msg
 			txt = "Отаман узяв гроші й мовчки кивнув."
 		"promise":
@@ -212,29 +216,25 @@ func sway(kid: String, mode: String) -> String:
 			amt = PROMISE_SHIFT
 			txt = "Отаманові пообіцяли посаду на Коші. Якщо переможеш — мусиш дати."
 	_shift_cand(k, who, int(round(amt * honor_mult())))
-	k["cool_until"] = clock + KUREN_COOLDOWN_H * 3600.0
-	log_msg("%s курінь: %s" % [k["name"], txt])
-	sfx.emit("coin" if mode in ["treat", "bribe"] else "click")
-	changed.emit()
+	k["cool_until"] = G.clock + KUREN_COOLDOWN_H * 3600.0
+	G.log_msg("%s курінь: %s" % [k["name"], txt])
+	G.sfx.emit("coin" if mode in ["treat", "bribe"] else "click")
+	G.changed.emit()
 	return txt
-
-
 # ================= Події ради між виборами =================
-
-var PEVENT_CHANCE_DAY := 0.3
 
 
 func _maybe_pevent() -> void:
 	if randf() > PEVENT_CHANCE_DAY:
 		return
-	for p in popups:
+	for p in G.popups:
 		if p["type"] == "pevent":
 			return
 	var pool := pevent_pool()
 	if pool.is_empty():
 		return
-	popups.append({"type": "pevent", "id": pool[randi() % pool.size()]})
-	popup_ready.emit()
+	G.popups.append({"type": "pevent", "id": pool[randi() % pool.size()]})
+	G.popup_ready.emit()
 
 
 ## Які події ради можливі зараз — залежить від кошового, посад і ставлення старшин.
@@ -297,18 +297,18 @@ func resolve_pevent(id: String, ch: String) -> String:
 	var out := ""
 	match id + ch:
 		"garnizona":
-			talers = maxi(0, talers - 60)
-			add_lyho(5)
+			G.talers = maxi(0, G.talers - 60)
+			G.lykho.add_lyho(5)
 			out = "Стрільці пожили, поїли, попили й пішли. Після них у хаті щось не так, наче чужий дух лишився."
 		"garnizonb":
 			_honor(5, "не пустив московських стрільців")
-			vplyv = maxi(0, vplyv - 10)
+			G.vplyv = maxi(0, G.vplyv - 10)
 			if kosh != null:
 				kosh["rel"] = int(kosh["rel"]) - 20
 			out = "Стрільці погрозили й поїхали. Кошовий цього не забуде, а товариство — тим паче."
 		"posolstvoa":
-			res["honey"] = maxf(0.0, res["honey"] - 10)
-			talers += 80
+			G.res["honey"] = maxf(0.0, G.res["honey"] - 10)
+			G.talers += 80
 			for k in kurens:
 				if k["party"] == "korona":
 					k["strength"] = mini(100, int(k["strength"]) + 5)
@@ -316,7 +316,7 @@ func resolve_pevent(id: String, ch: String) -> String:
 		"posolstvob":
 			out = "Посольство поїхало далі. Ніхто нічого не втратив, ніхто нічого не здобув."
 		"khana":
-			talers += 60
+			G.talers += 60
 			_honor(-5, "узяв ханські дарунки")
 			for k in kurens:
 				if k["party"] == "porta":
@@ -340,7 +340,7 @@ func resolve_pevent(id: String, ch: String) -> String:
 			pysar2["rel"] = int(pysar2["rel"]) + 20
 			out = "Ти спалив папір. Писар якимось чином дізнався — і тепер у тебе на Коші є друг."
 		"suda":
-			talers = maxi(0, talers - 50)
+			G.talers = maxi(0, G.talers - 50)
 			out = "Заплатив — і справа «загубилась». Суддя задоволений."
 		"sudb":
 			var sud: Dictionary = npc_by_id(posts["suddia"])
@@ -349,10 +349,10 @@ func resolve_pevent(id: String, ch: String) -> String:
 				sud["rel"] = int(sud["rel"]) - 10
 				out = "Свідки стали за тебе, і рада присудила твою правду. Суддя скреготав зубами."
 			else:
-				talers = maxi(0, talers - 100)
+				G.talers = maxi(0, G.talers - 100)
 				out = "Суддя є суддя: присудив штраф 100 талерів. На Січі кажуть, що правда буває дорога."
 		"skargaa":
-			talers = maxi(0, talers - 60)
+			G.talers = maxi(0, G.talers - 60)
 			for k in kurens:
 				if k.get("grudge", false):
 					k["grudge"] = false
@@ -365,7 +365,7 @@ func resolve_pevent(id: String, ch: String) -> String:
 		"rada_starshyna":
 			if kosh != null:
 				kosh["rel"] = int(kosh["rel"]) + 15
-			vplyv += 5
+			G.vplyv += 5
 			for k in kurens:
 				k["strength"] = maxi(0, int(k["strength"]) - 3)
 			out = "Податок ухвалили. Кошовий тобі вдячний, а курені бурчать."
@@ -378,5 +378,5 @@ func resolve_pevent(id: String, ch: String) -> String:
 					if k["party"] == my_party:
 						k["strength"] = mini(100, int(k["strength"]) + 10)
 			out = "Податок провалили. Кошовий надувся, а курені пам'ятатимуть, хто за них стояв."
-	changed.emit()
+	G.changed.emit()
 	return out

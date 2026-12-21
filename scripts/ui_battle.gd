@@ -24,7 +24,7 @@ func _test_setup_open() -> void:
 	v.add_theme_constant_override("separation", 10)
 	panel.add_child(v)
 	v.add_child(_title("Тренувальний бій — набір", 26))
-	var setup: Dictionary = G.dev_setup
+	var setup: Dictionary = G.dev.dev_setup
 	var units: Array = setup["units"]
 	var cnt := {}
 	var men := 0
@@ -38,7 +38,7 @@ func _test_setup_open() -> void:
 	g.add_theme_constant_override("h_separation", 12)
 	g.add_theme_constant_override("v_separation", 8)
 	v.add_child(g)
-	for d in G.DEV_UNITS:
+	for d in G.dev.DEV_UNITS:
 		var kind: String = d[0]
 		var tr: String = d[1]
 		var key: String = kind + "/" + tr
@@ -146,7 +146,7 @@ const ENEMY_INTRO := {
 
 
 func _show_battle_choice(eid: int, test_enemy := "") -> void:
-	var e = G.expedition_by_id(eid)
+	var e = G.pokhody.expedition_by_id(eid)
 	if e == null and test_enemy == "":
 		return
 	var enemy: String = test_enemy if test_enemy != "" else e["enemy"]
@@ -154,26 +154,26 @@ func _show_battle_choice(eid: int, test_enemy := "") -> void:
 	if not BattleSim.ENEMIES.has(enemy):
 		enemy = "zaloha"
 	var en: Dictionary = BattleSim.ENEMIES[enemy]
-	var party: Array = G.battle_party(eid) if eid >= 0 else G.dev_battle_party()
+	var party: Array = G.pokhody.battle_party(eid) if eid >= 0 else G.dev.dev_battle_party()
 	var names: Array[String] = []
 	for p in party:
 		names.append("ти сам" if p["kind"] == "hero" else p["name"])
 	var text := "[color=#6b4a2a]Гонець від загону:[/color]\n\n%s\n\n[b]%s.[/b] %s\n\nНаших %d: %s." % [
 		ENEMY_INTRO[enemy], en["name"], en["desc"], party.size(), ", ".join(names)]
 	if eid >= 0:
-		var un := G.battle_unlocks()
+		var un := G.pokhody.battle_unlocks()
 		text += "\n\n[color=#6b4a2a]З хутора:[/color] стрільці %s (кузня 2-го рівня), кіннота %s (варта 2-го рівня), гармата %s (кузня 3-го рівня і %d пороху)." % [
-			"✓" if un["strilci"] else "✗", "✓" if un["kinnota"] else "✗", "✓" if un["harmata"] else "✗", G.CANNON_POWDER]
+			"✓" if un["strilci"] else "✗", "✓" if un["kinnota"] else "✗", "✓" if un["harmata"] else "✗", G.pokhody.CANNON_POWDER]
 	var choices: Array = [{"text": "До бою! (розставиш і командуєш сам)", "cb": func(): _open_battle(eid, "", enemy)}]
 	if eid >= 0:
 		choices.append({"text": "Бій без мене (одразу результат)", "cb": func():
-			var res := G.auto_battle(eid, "")
+			var res := G.pokhody.auto_battle(eid, "")
 			show_dialog("Бій", res, [{"text": "Далі", "cb": func(): pass}])})
 	show_dialog("Тренувальний бій" if eid < 0 else "Бій!", text, choices)
 
 
 func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
-	var b = G.new_battle(eid, tac) if eid >= 0 else G.dev_battle(test_enemy, tac)
+	var b = G.pokhody.new_battle(eid, tac) if eid >= 0 else G.dev.dev_battle(test_enemy, tac)
 	if b == null:
 		return
 	_battle_eid = eid
@@ -182,7 +182,7 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	_battle_ui.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_battle_ui)
 	# поле — на весь екран; усе інше — легкі накладки поверх
-	_battle_view = BattleView.new() if G.flags.get("battle_2d", false) else BattleView3D.new()
+	_battle_view = BattleView.new() if G.chas.flags.get("battle_2d", false) else BattleView3D.new()
 	_battle_view.position = Vector2.ZERO
 	_battle_view.size = Vector2(W, H)
 	_battle_ui.add_child(_battle_view)
@@ -372,7 +372,7 @@ func _close_battle() -> void:
 	_battle_view = null
 	var text := ""
 	if eid >= 0:
-		text = G.finish_battle(eid, b)
+		text = G.pokhody.finish_battle(eid, b)
 	else:
 		var cas: Dictionary = b.casualties()
 		text = "Тренувальний бій, наслідків нема.\nВорогів упало: %d з %d, наших: %d з %d. Отаманів упало б: %d, з них загинули б: %d." % [

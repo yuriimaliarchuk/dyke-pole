@@ -1,23 +1,94 @@
-extends "res://scripts/game_lykho.gd"
+extends RefCounted
 ## Люди: імена, риси, пари й весілля, житло, зміни, настрій, робота.
+## Спільний стан (гроші, ресурси, люди, будівлі, час) — у G; інші системи — через G.<система>.
+## Свій стан система зберігає й відновлює сама: save_state() / load_state().
+
+var WEDDING_TALERS := 30
+var WEDDING_HONEY := 10
+var WEDDING_LAD := 15.0
+var SVATY_TALERS := 60            # посватати дівчину з округи: вона приходить на хутір
+var COUPLE_LAD := 2.0             # кожна пара вдома піднімає звичний лад
+var COUPLE_LAD_MAX := 8.0
+var MISSING_MULT := 0.9           # чекає чоловіка чи дружину з дороги
+var GRIEF_H := 48.0
+var GRIEF_MULT := 0.6
+var GRIEF_LAD := 8.0
+var FEMALE_HIRE_CHANCE := 0.4      # тараня з сіллю: на кожну рибу чверть солі — і вдвічі більше припасів
+var FATIGUE := [1.0, 1.0, 1.0, 0.9, 0.8, 0.7]   # за кількістю змін поспіль на одній роботі
+var shift_no := 1
+
+# ================= Стан системи: нова гра, сейв =================
+
+func reset() -> void:
+	shift_no = 1
+
+
+## Стартові жителі нового хутора.
+func add_start_people() -> void:
+	add_person({"name": "Ти", "kind": "hero", "traits": ["pratsovytyi"]})
+	var ostap := add_person({"name": "Остап Щука", "kind": "kozak", "traits": ["ribalka"]})
+	add_person({"name": "Петро Безштанько", "kind": "naimyt", "traits": ["pyiak"]})
+	var odarka := add_person({"name": "Одарка Щука", "kind": "druzhyna", "sex": "f", "traits": ["hospodynia"]})
+	ostap["spouse"] = odarka["id"]
+	odarka["spouse"] = ostap["id"]
+
+
+func save_state() -> Dictionary:
+	return {"shift_no": shift_no}
+
+
+## Люди лежать у спільному G.people, але їхні поля й робота — справа цієї системи.
+func load_state(d: Dictionary) -> void:
+	shift_no = int(d["shift_no"])
+	for p in G.people:
+		p["streak"] = int(p["streak"]); p["spouse"] = int(p["spouse"]); p["grief_until"] = float(p["grief_until"])
+	# Якщо місць стало менше (баланс змінився) — зайвих людей знімаємо з роботи
+	for b in G.buildings:
+		var ws := workers(b)
+		var over := ws.size() - slots(b)
+		for p in ws:
+			if over <= 0:
+				break
+			if p.get("slot", "") == "extra" or slots(b) == 0:
+				p["job"] = ""
+				p["slot"] = ""
+				over -= 1
+	for b in G.buildings:
+		normalize_slots(b)
+
+func has_healer() -> bool:
+	for p in G.people:
+		if "znakharka" in p["traits"] and not p["away"]:
+			return true
+	return false
+
+
+func workers(b: String) -> Array:
+	var out: Array = []
+	for p in G.people:
+		if p["job"] == b and not p["away"]:
+			out.append(p)
+	return out
+
 
 # ================= Люди =================
 
-func _add_person(p: Dictionary) -> Dictionary:
+
+func add_person(p: Dictionary) -> Dictionary:
 	var sex: String = p.get("sex", "m")
-	var person := {"id": next_id, "name": p.get("name", _random_name(sex)), "traits": p.get("traits", []),
+	var person := {"id": G.next_id, "name": p.get("name", _random_name(sex)), "traits": p.get("traits", []),
 		"kind": p.get("kind", "naimyt"), "job": "", "away": false, "mood": "normal", "streak": 0, "last_job": "",
 		"sex": sex, "spouse": -1, "grief_until": 0.0}
 	if p.has("face"):
 		person["face"] = int(p["face"])
-	next_id += 1
-	people.append(person)
+	G.next_id += 1
+	G.people.append(person)
 	return person
 
 
 func _random_name(sex: String = "m") -> String:
-	var f: Array = NAMES["first_f"] if sex == "f" else NAMES["first"]
-	var l: Array = NAMES["last"]
+	var f: Array = G.NAMES["first_f"] if sex == "f" else G.NAMES["first"]
+	var l: Array = G.NAMES["last"]
 	var last: String = l[randi() % l.size()]
 	if sex == "f":
 		last = female_surname(last)
@@ -81,12 +152,11 @@ func portrait_key(p: Dictionary) -> String:
 
 
 func trait_name(t: String, p: Dictionary) -> String:
-	if p.get("sex", "m") == "f" and TRAITS[t].has("name_f"):
-		return TRAITS[t]["name_f"]
-	return TRAITS[t]["name"]
-
-
+	if p.get("sex", "m") == "f" and G.TRAITS[t].has("name_f"):
+		return G.TRAITS[t]["name_f"]
+	return G.TRAITS[t]["name"]
 # ================= Пари =================
+
 
 func spouse_of(p: Dictionary) -> Variant:
 	if int(p.get("spouse", -1)) < 0:
@@ -100,7 +170,7 @@ func is_single(p: Dictionary) -> bool:
 
 func couples_home() -> int:
 	var n := 0
-	for p in people:
+	for p in G.people:
 		var s = spouse_of(p)
 		if s != null and p.get("sex", "m") == "m" and not p["away"] and not s["away"]:
 			n += 1
@@ -110,7 +180,7 @@ func couples_home() -> int:
 ## З ким ця людина може побратися: вільні вдома, протилежної статі.
 func match_candidates(p: Dictionary) -> Array:
 	var out: Array = []
-	for q in people:
+	for q in G.people:
 		if q != p and is_single(q) and not q["away"] and q.get("sex", "m") != p.get("sex", "m"):
 			out.append(q)
 	return out
@@ -121,9 +191,9 @@ func wedding_reason(p: Dictionary) -> String:
 		return "Уже в парі"
 	if p["away"]:
 		return "Зараз у дорозі"
-	if talers < WEDDING_TALERS:
+	if G.talers < WEDDING_TALERS:
 		return "На весілля треба %d тал." % WEDDING_TALERS
-	if res["honey"] < WEDDING_HONEY:
+	if G.res["honey"] < WEDDING_HONEY:
 		return "На весілля треба %d меду" % WEDDING_HONEY
 	return ""
 
@@ -135,11 +205,11 @@ func marry(a_id: int, b_id: int) -> bool:
 		return false
 	if wedding_reason(a) != "" or wedding_reason(b) != "":
 		return false
-	talers -= WEDDING_TALERS
-	res["honey"] -= WEDDING_HONEY
+	G.talers -= WEDDING_TALERS
+	G.res["honey"] -= WEDDING_HONEY
 	_pair(a, b)
-	lad = minf(100.0, lad + WEDDING_LAD)
-	_note_lad("весілля", WEDDING_LAD)
+	G.lad = minf(100.0, G.lad + WEDDING_LAD)
+	G._note_lad("весілля", WEDDING_LAD)
 	var groom: Dictionary = a if a.get("sex", "m") == "m" else b
 	var bride: Dictionary = b if groom == a else a
 	_wedding_popup(groom, bride, "Гуляли до ранку, аж музики охрипли.")
@@ -152,7 +222,7 @@ func svaty_reason(p: Dictionary) -> String:
 	var r := wedding_reason(p)
 	if r != "":
 		return r
-	if talers < SVATY_TALERS + WEDDING_TALERS:
+	if G.talers < SVATY_TALERS + WEDDING_TALERS:
 		return "Сватам і на весілля треба %d тал." % (SVATY_TALERS + WEDDING_TALERS)
 	if free_housing() <= 0:
 		return "У хаті нема місця для молодої"
@@ -164,12 +234,12 @@ func send_svaty(pid: int) -> bool:
 	var p = person_by_id(pid)
 	if p == null or svaty_reason(p) != "":
 		return false
-	talers -= SVATY_TALERS + WEDDING_TALERS
-	res["honey"] -= WEDDING_HONEY
-	var bride := _add_person(make_person("druzhyna", "f"))
+	G.talers -= SVATY_TALERS + WEDDING_TALERS
+	G.res["honey"] -= WEDDING_HONEY
+	var bride := add_person(make_person("druzhyna", "f"))
 	_pair(p, bride)
-	lad = minf(100.0, lad + WEDDING_LAD)
-	_note_lad("весілля", WEDDING_LAD)
+	G.lad = minf(100.0, G.lad + WEDDING_LAD)
+	G._note_lad("весілля", WEDDING_LAD)
 	_wedding_popup(p, bride, "Свати повернулися з рушниками, а за ними й молода зі скринею.")
 	return true
 
@@ -185,29 +255,29 @@ func _wedding_popup(groom: Dictionary, bride: Dictionary, line: String) -> void:
 	for t in bride["traits"]:
 		tr.append(trait_name(t, bride))
 	var txt := "%s %s. Лад +%d.\n\n%s: %s." % [line, pair_txt, int(WEDDING_LAD), bride["name"], ", ".join(tr)]
-	log_msg("Весілля: %s і %s." % [groom["name"], bride["name"]])
-	popups.append({"type": "result", "title": "Весілля на хуторі", "text": txt})
-	popup_ready.emit()
-	sfx.emit("wedding")
-	changed.emit()
+	G.log_msg("Весілля: %s і %s." % [groom["name"], bride["name"]])
+	G.popups.append({"type": "result", "title": "Весілля на хуторі", "text": txt})
+	G.popup_ready.emit()
+	G.sfx.emit("wedding")
+	G.changed.emit()
 
 
 ## Людина пішла з хутора назавжди. died — загинула; інакше пішла сама.
-func _person_gone(p: Dictionary, died: bool) -> void:
+func person_gone(p: Dictionary, died: bool) -> void:
 	var s = spouse_of(p)
 	if s == null:
 		return
 	s["spouse"] = -1
 	if died:
-		s["grief_until"] = clock + GRIEF_H * 3600.0
-		lad -= GRIEF_LAD
-		_note_lad("горе в родині", -GRIEF_LAD)
-		sfx.emit("sad")
-		log_msg("[color=#e88b6c]%s у жалобі.[/color]" % s["name"])
+		s["grief_until"] = G.clock + GRIEF_H * 3600.0
+		G.lad -= GRIEF_LAD
+		G._note_lad("горе в родині", -GRIEF_LAD)
+		G.sfx.emit("sad")
+		G.log_msg("[color=#e88b6c]%s у жалобі.[/color]" % s["name"])
 
 
 func grieving(p: Dictionary) -> bool:
-	return clock < float(p.get("grief_until", 0.0))
+	return G.clock < float(p.get("grief_until", 0.0))
 
 
 func spouse_away(p: Dictionary) -> bool:
@@ -231,7 +301,7 @@ func can_go_kind(p: Dictionary, kind: String) -> bool:
 
 
 func person_by_id(pid: int) -> Variant:
-	for p in people:
+	for p in G.people:
 		if int(p["id"]) == pid:
 			return p
 	return null
@@ -239,7 +309,7 @@ func person_by_id(pid: int) -> Variant:
 
 func home_count() -> int:
 	var n := 0
-	for p in people:
+	for p in G.people:
 		if not p["away"]:
 			n += 1
 	return n
@@ -247,7 +317,7 @@ func home_count() -> int:
 
 func naimyt_count() -> int:
 	var n := 0
-	for p in people:
+	for p in G.people:
 		if p["kind"] == "naimyt":
 			n += 1
 	return n
@@ -255,13 +325,13 @@ func naimyt_count() -> int:
 
 func housing() -> int:
 	var n := 0
-	for b in of_type("hata", 1):
-		n += int(BUILD["hata"]["housing"][buildings[b]["level"] - 1])
+	for b in G.khutir.of_type("hata", 1):
+		n += int(G.BUILD["hata"]["housing"][G.buildings[b]["level"] - 1])
 	return n
 
 
 func free_housing() -> int:
-	return housing() - people.size()
+	return housing() - G.people.size()
 
 
 func trait_names(p: Dictionary) -> String:
@@ -278,16 +348,16 @@ func kind_name(k: String, sex: String = "m") -> String:
 
 
 func trait_mult(p: Dictionary, b: String) -> float:
-	var ty := T(b) if buildings.has(b) else b
+	var ty := G.khutir.T(b) if G.buildings.has(b) else b
 	var m := 1.0
 	for t in p["traits"]:
-		var w: Dictionary = TRAITS[t].get("work", {})
+		var w: Dictionary = G.TRAITS[t].get("work", {})
 		m *= float(w.get(ty, 1.0)) * float(w.get("all", 1.0))
 	return m
 
 
 func mood_mult(p: Dictionary) -> float:
-	return float(MOODS[p.get("mood", "normal")]["mult"])
+	return float(G.MOODS[p.get("mood", "normal")]["mult"])
 
 
 ## Скільки змін поспіль людина відпрацює на цій роботі, якщо поставити її туди зараз.
@@ -316,7 +386,7 @@ func slot_for(p: Dictionary, b: String) -> String:
 
 ## Основні місця — постійні працівники: лише риси. Додаткові — повинність: риси × настрій × утома.
 func work_mult(p: Dictionary, b: String) -> float:
-	if is_sick(p):
+	if G.lykho.is_sick(p):
 		return 0.0
 	if slot_for(p, b) == "base":
 		return trait_mult(p, b) * family_mult(p)
@@ -328,7 +398,7 @@ func on_shift(p: Dictionary) -> bool:
 
 
 func any_on_shift() -> bool:
-	for p in people:
+	for p in G.people:
 		if on_shift(p) and not p["away"]:
 			return true
 	return false
@@ -342,30 +412,30 @@ func auto_shift(b: String) -> void:
 	for p in workers_in(b, "extra"):
 		p["job"] = ""
 		p["slot"] = ""
-	var cand: Array = people.filter(func(p): return not p["away"] and p["kind"] != "vorozhka" and p["job"] == "")
+	var cand: Array = G.people.filter(func(p): return not p["away"] and p["kind"] != "vorozhka" and p["job"] == "")
 	cand.sort_custom(func(a, c):
 		return trait_mult(a, b) * mood_mult(a) * fatigue_mult(a, b) > trait_mult(c, b) * mood_mult(c) * fatigue_mult(c, b))
 	var free_n := extra_slots(b)
 	for p in cand:
 		if free_n <= 0:
 			break
-		if float(MOODS[p["mood"]]["mult"]) <= 0.0:
+		if float(G.MOODS[p["mood"]]["mult"]) <= 0.0:
 			continue
 		p["job"] = b
 		p["slot"] = "extra"
 		free_n -= 1
-	_normalize_slots(b)
-	log_msg("%s: розставили на зміну." % B(b)["name"])
-	changed.emit()
+	normalize_slots(b)
+	G.log_msg("%s: розставили на зміну." % G.khutir.B(b)["name"])
+	G.changed.emit()
 
 
-func _new_shift() -> void:
+func new_shift() -> void:
 	shift_no += 1
 	var spivak := false
-	for p in people:
+	for p in G.people:
 		if "spivak" in p["traits"] and not p["away"]:
 			spivak = true
-	for p in people:
+	for p in G.people:
 		if p["away"]:
 			continue
 		var rested: bool = p["job"] == ""
@@ -378,8 +448,8 @@ func _new_shift() -> void:
 			p["last_job"] = p["job"]
 		p["mood"] = "normal" if p.get("slot", "") == "base" and not rested else _roll_mood(p, rested, spivak)
 	if any_on_shift():
-		log_msg("Нова зміна: у людей на додаткових місцях новий настрій.")
-	changed.emit()
+		G.log_msg("Нова зміна: у людей на додаткових місцях новий настрій.")
+	G.changed.emit()
 
 
 func _roll_mood(p: Dictionary, rested: bool, spivak: bool) -> String:
@@ -387,8 +457,8 @@ func _roll_mood(p: Dictionary, rested: bool, spivak: bool) -> String:
 		return "rested"
 	var total := 0.0
 	var w := {}
-	for m in MOODS:
-		var x := float(MOODS[m]["weight"])
+	for m in G.MOODS:
+		var x := float(G.MOODS[m]["weight"])
 		if m == "hangover" and "pyiak" in p["traits"]:
 			x += 4.0
 		if m == "inspired" and spivak:
@@ -408,50 +478,50 @@ func _roll_mood(p: Dictionary, rested: bool, spivak: bool) -> String:
 
 
 func mood_name(p: Dictionary) -> String:
-	return MOODS[p.get("mood", "normal")]["name"]
+	return G.MOODS[p.get("mood", "normal")]["name"]
 
 
 func lad_target() -> float:
-	var t := LAD_BASE
-	for p in people:
+	var t := G.LAD_BASE
+	for p in G.people:
 		if "spivak" in p["traits"] and not p["away"]:
 			t += 5.0
-	if diet != "":
-		t += float(RECIPES[diet]["lad"])
+	if G.kukhnia.diet != "":
+		t += float(G.kukhnia.RECIPES[G.kukhnia.diet]["lad"])
 	t += minf(COUPLE_LAD * couples_home(), COUPLE_LAD_MAX)
-	t += politics_lad()
-	t += lyho_lad()
+	t += G.rada.politics_lad()
+	t += G.lykho.lyho_lad()
 	return minf(t, 95.0)
 
 
 ## Бонус раціону до всієї роботи.
 func diet_mult() -> float:
-	if diet == "":
+	if G.kukhnia.diet == "":
 		return 1.0
-	var m := 1.0 + float(RECIPES[diet]["work"])
-	for p in workers_of_type("kukhnia"):
+	var m := 1.0 + float(G.kukhnia.RECIPES[G.kukhnia.diet]["work"])
+	for p in G.khutir.workers_of_type("kukhnia"):
 		if "hospodynia" in p["traits"]:
-			m += float(TRAITS["hospodynia"]["diet"])
+			m += float(G.TRAITS["hospodynia"]["diet"])
 			break
 	return m
 
 
 func lad_mult() -> float:
-	return 0.7 + lad / 100.0 * 0.6
+	return 0.7 + G.lad / 100.0 * 0.6
 
 
 func base_slots(b: String) -> int:
-	var lvl: int = buildings[b]["level"]
-	if lvl <= 0 or not B(b).has("base"):
+	var lvl: int = G.buildings[b]["level"]
+	if lvl <= 0 or not G.khutir.B(b).has("base"):
 		return 0
-	return int(B(b)["base"][lvl - 1])
+	return int(G.khutir.B(b)["base"][lvl - 1])
 
 
 func extra_slots(b: String) -> int:
-	var lvl: int = buildings[b]["level"]
-	if lvl <= 0 or not B(b).has("extra"):
+	var lvl: int = G.buildings[b]["level"]
+	if lvl <= 0 or not G.khutir.B(b).has("extra"):
 		return 0
-	return int(B(b)["extra"][lvl - 1])
+	return int(G.khutir.B(b)["extra"][lvl - 1])
 
 
 func slots(b: String) -> int:
@@ -463,7 +533,7 @@ func workers_in(b: String, slot: String) -> Array:
 
 
 ## Основні місця займають найвправніші за рисами; решта — на додаткових (повинність змінами).
-func _normalize_slots(b: String) -> void:
+func normalize_slots(b: String) -> void:
 	var ws := workers(b)
 	ws.sort_custom(func(x, y): return trait_mult(x, b) > trait_mult(y, b))
 	var nb := base_slots(b)
@@ -481,7 +551,7 @@ func assign(pid: int, b: String) -> void:
 	var p = person_by_id(pid)
 	if p == null or p["away"] or p["kind"] == "vorozhka":
 		return
-	if b != "" and (not buildings.has(b) or buildings[b]["level"] <= 0):
+	if b != "" and (not G.buildings.has(b) or G.buildings[b]["level"] <= 0):
 		return
 	if b != "" and workers(b).size() >= slots(b):
 		return
@@ -490,10 +560,10 @@ func assign(pid: int, b: String) -> void:
 	p["slot"] = ""
 	if b != "":
 		p["slot"] = "extra"
-		_normalize_slots(b)
+		normalize_slots(b)
 	if old != "" and old != b:
-		_normalize_slots(old)
-	changed.emit()
+		normalize_slots(old)
+	G.changed.emit()
 
 
 ## Хто може піти в похід: без роботи або з додаткового місця.

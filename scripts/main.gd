@@ -331,17 +331,17 @@ func _refresh() -> void:
 
 func _refresh_top() -> void:
 	var m := _hex(C_MUTED)
-	var nr = G.next_rank()
-	var rank_line := "[b][color=%s]%s[/color][/b]   [color=%s]вплив %d%s[/color]" % [_hex(C_GOLD), G.rank_name(), m, G.vplyv,
+	var nr = G.yarmarok.next_rank()
+	var rank_line := "[b][color=%s]%s[/color][/b]   [color=%s]вплив %d%s[/color]" % [_hex(C_GOLD), G.yarmarok.rank_name(), m, G.vplyv,
 		(" / %d" % int(nr["vplyv"])) if nr != null else ""]
-	var falling := G.starving or G.eating_raw or G.unpaid
+	var falling := G.chas.starving or G.chas.eating_raw or G.chas.unpaid
 	var lad_col := _hex(C_BAD) if G.lad < 35 or falling else (_hex(C_GOOD) if G.lad >= 60 else _hex(C_TEXT))
-	var kh_col := _hex(C_BAD) if G.eating_raw or G.res["kharch"] < 1.0 else _hex(C_TEXT)
+	var kh_col := _hex(C_BAD) if G.chas.eating_raw or G.res["kharch"] < 1.0 else _hex(C_TEXT)
 	var res_line := "[color=%s]Талери[/color] %d  [color=%s]Червінці[/color] %d  [color=%s]Люди[/color] %d/%d  [color=%s]Лад[/color] [color=%s]%d%s[/color]  [color=%s]Харч[/color] [color=%s]%s[/color]" % [
-		m, G.talers, m, G.chervintsi, m, G.people.size(), G.housing(), m, lad_col, int(G.lad), "↓" if falling else "", m, kh_col, _num(G.res["kharch"])]
-	var full := G.full_goods()
-	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.shift_end - G.clock)]
-	var season_line := "[color=%s]%s[/color]   [color=%s]ще %s[/color]" % [_hex(C_GOLD) if G.yield_known() else _hex(C_TEXT), G.season_text(), m, G.fmt_time(G.season_end - G.clock)]
+		m, G.talers, m, G.chervintsi, m, G.people.size(), G.liudy.housing(), m, lad_col, int(G.lad), "↓" if falling else "", m, kh_col, _num(G.res["kharch"])]
+	var full := G.khutir.full_goods()
+	rank_line += "   [color=%s]зміна: ще %s[/color]" % [m, G.fmt_time(G.chas.shift_end - G.clock)]
+	var season_line := "[color=%s]%s[/color]   [color=%s]ще %s[/color]" % [_hex(C_GOLD) if G.sezony.yield_known() else _hex(C_TEXT), G.sezony.season_text(), m, G.fmt_time(G.sezony.season_end - G.clock)]
 	res_line += ("     [color=%s]Комора повна ▸[/color]" % _hex(C_BAD)) if not full.is_empty() else ("     [color=%s]Комора ▸[/color]" % m)
 	var t := "%s     %s\n%s" % [rank_line, season_line, res_line]
 	if top_bar.text != t:
@@ -386,7 +386,7 @@ func _next_popup() -> void:
 
 
 func _show_event(event_id: String, exp_id: int) -> void:
-	var ev := G.event_by_id(event_id)
+	var ev := G.podii.event_by_id(event_id)
 	Snd.play("event")
 	var choices: Array = []
 	for i in ev["choices"].size():
@@ -401,14 +401,14 @@ func _show_event(event_id: String, exp_id: int) -> void:
 		if not rp.is_empty():
 			t += "  [%s]" % ", ".join(rp)
 		if ch.has("chance") or ch.has("vs_defense") or ch.has("vs_war"):
-			t += "  (шанс ~%d%%)" % int(round(G.choice_chance(ch, exp_id) * 100))
-		choices.append({"text": t, "disabled": not G.choice_available(ch), "cb": func():
-			var res := G.resolve(event_id, ci, exp_id)
+			t += "  (шанс ~%d%%)" % int(round(G.podii.choice_chance(ch, exp_id) * 100))
+		choices.append({"text": t, "disabled": not G.podii.choice_available(ch), "cb": func():
+			var res := G.podii.resolve(event_id, ci, exp_id)
 			show_dialog(ev["title"], res, [{"text": "Далі", "cb": func(): pass}])})
 	if choices.all(func(c): return c["disabled"]):
 		choices.append({"text": "Нічого не вдієш", "disabled": false, "cb": func():
-			G.events_seen[event_id] = true
-			var e = G.expedition_by_id(exp_id)
+			G.podii.events_seen[event_id] = true
+			var e = G.pokhody.expedition_by_id(exp_id)
 			if e != null:
 				e["waiting"] = false})
 	var prefix := ""

@@ -68,7 +68,9 @@ data/              увесь контент і баланс (JSON) — прав
   recipes.json       страви кухні
   buildings.json, events.json, goals.json, map.json … будівлі, події, завдання, мапа
 scripts/
-  game_state.gd … game.gd     логіка (автозавантаження G), розкладена за системами
+  game_state.gd, game.gd     ядро гри (автозавантаження G): спільний стан, нова гра, сейви
+  systems/                    системи гри, кожна зі своїм станом: khutir, liudy, kukhnia, sezony, chas,
+                              rada, yarmarok, pokhody, podii, lykho, dev (звертання: G.khutir.collect(b))
   save_migrations.gd          версії сейвів і міграції
   ui_base.gd … main.gd        екрани
   battle_state.gd … battle.gd симуляція бою
@@ -77,7 +79,7 @@ scripts/
 assets/            графіка й звуки (генерують tools/gen_*.py)
 docs/              концепція, ідеї, архітектура
 tests/             test_runner.tscn — прогін логіки без UI
-tools/check_code.py  перевірка правил коду (розміри файлів, баланс у даних)
+tools/check_code.py  перевірка правил коду (розміри файлів, баланс у даних, звертання між системами)
 ```
 
 ## Що перевіряємо на тесті

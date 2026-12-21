@@ -60,13 +60,13 @@ func _find_tile_sources() -> void:
 		for y in G.GRID.y:
 			for x in G.GRID.x:
 				var c := Vector2i(x, y)
-				if G.terrain_orig(c) != want:
+				if G.khutir.terrain_orig(c) != want:
 					continue
 				var sc := 0
 				for dy in [-1, 0, 1]:
 					for dx in [-1, 0, 1]:
 						var n := c + Vector2i(dx, dy)
-						if G.in_grid(n) and G.terrain_orig(n) == want:
+						if G.khutir.in_grid(n) and G.khutir.terrain_orig(n) == want:
 							sc += 1
 				if sc > best_score:
 					best_score = sc
@@ -82,7 +82,7 @@ func land_size() -> Vector2:
 
 func rect_of(b: String) -> Rect2:
 	var cl: Array = G.buildings[b]["cell"]
-	var sz := G.size_of(G.T(b))
+	var sz := G.khutir.size_of(G.khutir.T(b))
 	return Rect2(Vector2(int(cl[0]), int(cl[1])) * G.CELL, Vector2(sz) * G.CELL)
 
 
@@ -158,7 +158,7 @@ func center_on(point: Vector2, visible_h: float, animate := true) -> void:
 # ================= Життя на хуторі: люди й дим =================
 
 func _home_spot() -> Vector2:
-	var h := G.first_of("hata")
+	var h := G.khutir.first_of("hata")
 	if h == "":
 		return land_size() / 2.0
 	var r := rect_of(h)
@@ -174,7 +174,7 @@ func _wander_spot() -> Vector2:
 	var c := _home_spot()
 	for i in 12:
 		var p := (c + Vector2(randf_range(-170, 170), randf_range(-60, 120))).clamp(Vector2(20, 20), land_size() - Vector2(20, 20))
-		if _blocker_at(p) == "" and G.terrain_at(cell_at(p)) != "w":
+		if _blocker_at(p) == "" and G.khutir.terrain_at(cell_at(p)) != "w":
 			return p
 	return c
 
@@ -281,7 +281,7 @@ func _update_smoke(delta: float) -> void:
 	if _smoke_acc > 0.45:
 		_smoke_acc = 0.0
 		for b in G.buildings:
-			var t := G.T(b)
+			var t := G.khutir.T(b)
 			if G.buildings[b]["level"] <= 0 or not (t == "hata" or t == "kukhnia"):
 				continue
 			var ir := icon_rect(b)
@@ -296,8 +296,8 @@ func _update_smoke(delta: float) -> void:
 ## Знаки лиха: вороння над хатою, туман над хутором. Без підписів — гравець сам має помітити.
 func _draw_omens() -> void:
 	var t := Time.get_ticks_msec() / 1000.0
-	if G.lyho >= G.LYHO_SIGNS[0]:
-		var h := G.first_of("hata")
+	if G.lykho.lyho >= G.lykho.LYHO_SIGNS[0]:
+		var h := G.khutir.first_of("hata")
 		if h != "":
 			var c := icon_rect(h).position + Vector2(icon_rect(h).size.x * 0.5, -20)
 			for i in 5:
@@ -305,7 +305,7 @@ func _draw_omens() -> void:
 				var p := c + Vector2(cos(a) * (46 + i * 6), sin(a) * (16 + i * 2))
 				var fl := sin(t * 7.0 + i) * 3.0
 				draw_polyline(PackedVector2Array([p + Vector2(-7, -fl), p, p + Vector2(7, -fl)]), Color(0.08, 0.06, 0.06, 0.85), 2.4, true)
-	if G.lyho >= G.LYHO_SIGNS[2]:
+	if G.lykho.lyho >= G.lykho.LYHO_SIGNS[2]:
 		var ls := land_size()
 		for i in 7:
 			var x := fmod(t * (8.0 + i * 2.0) + i * 260.0, ls.x + 400.0) - 200.0
@@ -325,7 +325,7 @@ func _draw_people() -> void:
 	var order: Array = _walkers.keys()
 	order.sort_custom(func(a, b): return _walkers[a]["pos"].y < _walkers[b]["pos"].y)
 	for id in order:
-		var p = G.person_by_id(int(id))
+		var p = G.liudy.person_by_id(int(id))
 		if p == null:
 			continue
 		_draw_person(p, _walkers[id])
@@ -406,7 +406,7 @@ func collect_fx(b: String, n: int) -> void:
 		float_text(b, "Комора повна!")
 		Input.vibrate_handheld(120)
 		return
-	var r: String = G.B(b)["produces"]
+	var r: String = G.khutir.B(b)["produces"]
 	float_text(b, "+%d %s" % [n, G.RES[r]["name"].to_lower()])
 	_bounce[b] = 0.0
 	var origin := bubble_pos(b)
@@ -421,7 +421,7 @@ func collect_fx(b: String, n: int) -> void:
 func _icon_for(b: String) -> Texture2D:
 	var bd: Dictionary = G.buildings[b]
 	if bd["level"] > 0:
-		return _icons[G.T(b)]
+		return _icons[G.khutir.T(b)]
 	if bd["build_until"] > 0.0:
 		return _icons["empty"]
 	return _icons["ruin"]
@@ -450,7 +450,7 @@ func _draw() -> void:
 		if it[1] is String:
 			_draw_building(it[1])
 		else:
-			var p = G.person_by_id(int(it[1]))
+			var p = G.liudy.person_by_id(int(it[1]))
 			if p != null:
 				_draw_person(p, _walkers[it[1]])
 	_draw_smoke()
@@ -468,16 +468,16 @@ func _draw() -> void:
 
 func _draw_terrain_mods() -> void:
 	var k := Vector2(_ground.get_size()) / land_size()
-	for key in G.terrain_mods:
+	for key in G.khutir.terrain_mods:
 		var parts: PackedStringArray = key.split(",")
 		var c := Vector2i(int(parts[0]), int(parts[1]))
-		var src: Vector2i = _tile_src.get(G.terrain_mods[key], Vector2i(-1, -1))
+		var src: Vector2i = _tile_src.get(G.khutir.terrain_mods[key], Vector2i(-1, -1))
 		if src.x < 0:
 			continue
 		var dst := Rect2(Vector2(c) * G.CELL, Vector2(G.CELL, G.CELL))
 		var reg := Rect2(Vector2(src) * G.CELL * k, Vector2(G.CELL, G.CELL) * k)
 		draw_texture_rect_region(_ground, dst, reg)
-	for cl in G.clearing:
+	for cl in G.khutir.clearing:
 		var c := Vector2i(int(cl["cell"][0]), int(cl["cell"][1]))
 		var r := Rect2(Vector2(c) * G.CELL, Vector2(G.CELL, G.CELL))
 		draw_rect(r, Color(0.55, 0.4, 0.2, 0.35), true)
@@ -495,9 +495,9 @@ func _draw_grid() -> void:
 
 
 func _draw_ghost() -> void:
-	var sz := G.size_of(placing)
+	var sz := G.khutir.size_of(placing)
 	var r := Rect2(Vector2(ghost) * G.CELL, Vector2(sz) * G.CELL)
-	var ok := G.place_reason(placing, ghost) == ""
+	var ok := G.khutir.place_reason(placing, ghost) == ""
 	var col := Color(0.35, 0.75, 0.3, 0.35) if ok else Color(0.85, 0.25, 0.2, 0.35)
 	draw_rect(r, col, true)
 	draw_rect(r, Color(col, 0.9), false, 3.0)
@@ -509,7 +509,7 @@ func _draw_building(b: String) -> void:
 	var bd: Dictionary = G.buildings[b]
 	var r := rect_of(b)
 	var ir := icon_rect(b)
-	var t := G.T(b)
+	var t := G.khutir.T(b)
 	if b == selected:
 		draw_set_transform(Vector2(r.get_center().x, r.end.y - 8), 0.0, Vector2(1.0, 0.4))
 		draw_arc(Vector2.ZERO, r.size.x * 0.55, 0, TAU, 64, Color("#b8862a"), 6.0, true)
@@ -527,24 +527,24 @@ func _draw_building(b: String) -> void:
 	if bd["build_until"] > 0.0:
 		_badge(top, "Будується: %s" % G.fmt_time(bd["build_until"] - G.clock), Color("#5a4630"), Color("#f3e6c4"))
 	elif bd["level"] == 0:
-		if G.needs_reason(G.T(b)) != "":
-			_badge(top, "спершу ставок" if G.T(b) == "kukhnia" else "поки не можна", Color("#4a3a2a"), Color("#d9c8a8"))
+		if G.khutir.needs_reason(G.khutir.T(b)) != "":
+			_badge(top, "спершу ставок" if G.khutir.T(b) == "kukhnia" else "поки не можна", Color("#4a3a2a"), Color("#d9c8a8"))
 		else:
-			_badge(top, "Відбудувати · %d тал." % G.build_cost(b), Color("#7a4a22"), Color("#fff1d2"))
-	elif G.B(b).has("produces"):
+			_badge(top, "Відбудувати · %d тал." % G.khutir.build_cost(b), Color("#7a4a22"), Color("#fff1d2"))
+	elif G.khutir.B(b).has("produces"):
 		var ready := int(bd["ready"])
 		if ready >= 1:
-			var full: bool = bd["ready"] >= G.ready_cap(b) - 0.01
-			_bubble(bubble_pos(b), "%s +%d" % [G.RES[G.B(b)["produces"]]["name"], ready], full)
-		elif G.workers(b).size() == 0:
+			var full: bool = bd["ready"] >= G.khutir.ready_cap(b) - 0.01
+			_bubble(bubble_pos(b), "%s +%d" % [G.RES[G.khutir.B(b)["produces"]]["name"], ready], full)
+		elif G.liudy.workers(b).size() == 0:
 			_badge(top, "нікого на роботі", Color("#7a3b2a"), Color("#fff1d2"))
-	elif G.B(b).has("converts"):
-		if G.workers(b).size() == 0:
+	elif G.khutir.B(b).has("converts"):
+		if G.liudy.workers(b).size() == 0:
 			_badge(top, "нікого на роботі", Color("#7a3b2a"), Color("#fff1d2"))
 		elif t == "kukhnia":
-			_badge(top, "варить: %s" % G.RECIPES[G.kitchen_recipe]["name"].to_lower(), Color(0.3, 0.22, 0.12, 0.85), Color("#f3e6c4"))
+			_badge(top, "варить: %s" % G.kukhnia.RECIPES[G.kukhnia.kitchen_recipe]["name"].to_lower(), Color(0.3, 0.22, 0.12, 0.85), Color("#f3e6c4"))
 		elif t == "zahotivlia":
-			_badge(top, "не сушить" if G.zahot_mode == "off" else "сушить припаси", Color(0.3, 0.22, 0.12, 0.85), Color("#f3e6c4"))
+			_badge(top, "не сушить" if G.kukhnia.zahot_mode == "off" else "сушить припаси", Color(0.3, 0.22, 0.12, 0.85), Color("#f3e6c4"))
 
 
 func _label(text: String, pos: Vector2, fsize: int, col: Color) -> void:
@@ -624,14 +624,14 @@ func _gui_input(event: InputEvent) -> void:
 
 func _tap(pos: Vector2) -> void:
 	if placing != "":
-		var sz := G.size_of(placing)
+		var sz := G.khutir.size_of(placing)
 		var c := cell_at(pos) - Vector2i((sz.x - 1) / 2, (sz.y - 1) / 2)
 		ghost = c
 		cell_tapped.emit(c)
 		return
 	for b in G.buildings:
 		if G.buildings[b]["ready"] >= 1.0 and bubble_pos(b).distance_to(pos) < 48:
-			collect_fx(b, G.collect(b))   # лише збір: панель знизу не відкриваємо
+			collect_fx(b, G.khutir.collect(b))   # лише збір: панель знизу не відкриваємо
 			return
 	var best := ""
 	for b in G.buildings:
