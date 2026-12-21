@@ -208,10 +208,33 @@ def blob():
     surf.write_to_png(os.path.join(OUT, "blob.png"))
 
 
+def hero(c, frame):
+    kozak(c, frame)
+    # кучма з червоним шликом і пером — господар
+    poly(c, [(23, 23), (43, 23), (42, 12), (24, 12)], rgb("#3a2a1e"), w=1.4)
+    poly(c, [(24, 13), (42, 13), (47, 8), (30, 6)], rgb("#b02a2a"), w=1.2)
+    line(c, (40, 12), (50, 0), rgb("#f2eee4"), 2.2)
+
+
+def cards():
+    """Портрети для карток ватаг: козак, наймит, господар (по 96×96)."""
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 96 * 3, 96)
+    for i, fn in enumerate([kozak, naimyt, hero]):
+        c = cairo.Context(surf)
+        c.translate(i * 96, 0)
+        c.rectangle(0, 0, 96, 96)
+        c.clip()
+        c.translate(48 - 33 * 2.0, 52 - 28 * 2.0)
+        c.scale(2.0, 2.0)
+        fn(c, 0)
+    surf.write_to_png(os.path.join(OUT, "cards.png"))
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     units()
     corpses()
     tuft()
     blob()
+    cards()
     print("ok")

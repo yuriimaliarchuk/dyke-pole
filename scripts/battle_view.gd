@@ -304,6 +304,16 @@ func _input(ev: InputEvent) -> void:
 		elif ev.keycode == KEY_A and (ev.ctrl_pressed or ev.meta_pressed):
 			select_all()
 			get_viewport().set_input_as_handled()
+		elif ev.keycode in [KEY_F, KEY_R, KEY_V, KEY_H] and not selected.is_empty():
+			var key := "fire_at_will" if ev.keycode == KEY_F else "melee_mode"
+			var all_on := selected.all(func(id): return sim.squad_by_id(id)[key])
+			for id in selected:
+				match ev.keycode:
+					KEY_F: sim.set_fire_at_will(id, not all_on)
+					KEY_R: sim.set_melee(id, not all_on)
+					KEY_V: sim.volley(id)
+					KEY_H: sim.order_hold(id)
+			get_viewport().set_input_as_handled()
 		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9:
 			var ours: Array = sim.our_squads()
 			var i: int = ev.keycode - KEY_1

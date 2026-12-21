@@ -17,16 +17,13 @@ const REAR_MULT := 3.0
 
 # Кінноту поки відклали: бої лише піхота проти піхоти.
 const ENEMIES := {
-	"zaloha": {"name": "Турецька залога", "desc": "Яничари з рушницями. Б'ють здалеку, у рукопашній тримаються міцно.", "unit": "janissary", "per": 1.6, "squad": 40},
+	"zaloha": {"name": "Турецька залога", "desc": "Яничари з рушницями. Б'ють здалеку, у рукопашній тримаються міцно.", "unit": "janissary", "per": 1.45, "squad": 40},
 }
 const UNIT := {
 	"janissary": {"atk": 3.2, "def": 1.2, "speed": 12.0, "range": 120.0, "ammo": 4, "acc": 0.10, "morale": 65.0},
 }
-const TACTICS := {
-	"zasidka": {"name": "Засідка", "desc": "Вдарити першими з укриття. Якщо вдасться — ворог розгублений і втратив людей ще до бою. Бувалий допомагає."},
-	"lob": {"name": "Удар у лоб", "desc": "Шаблі наголо й уперед. Швидший крок, страшний перший удар, але й втрати більші."},
-	"vohon": {"name": "Вогонь з рушниць", "desc": "Стріляти, поки є порох (бере ще по 2 пороху на кожного). Удвічі більше зарядів, влучніше."},
-}
+const AMMO := 3              # зарядів на бійця
+const FIRE_ARC := 0.34       # cos кута поля зору стрільців (~70° в обидва боки від фронту)
 const SQUAD_SIZE := {"hero": 40, "kozak": 40, "naimyt": 30}
 
 var squads: Array = []
@@ -35,7 +32,7 @@ var t := 0.0
 var done := false
 var won := false
 var retreated := false
-var tactic := "lob"
+var tactic := ""           # тактики до бою прибрано; лишено для сумісності
 var enemy := "zaloha"
 var ambush_ok := false
 var osavul := false
@@ -55,7 +52,7 @@ func _squad(side: int, name: String, kind: String, center: Vector2, face: Vector
 		"cols": maxi(4, int(ceil(n / 3.0))), "order": "idle", "target": -1, "dest": center, "dest_face": Vector2.ZERO,
 		"speed": 14.0, "range": 115.0, "acc": 0.12, "atk": 3.0, "def": 1.0, "morale": 70.0, "n0": n,
 		"routed": false, "volley_cd": 0.0, "spivak": false, "hold_bonus": false, "pid": -1, "kill_acc": 0.0,
-		"charge_t": 0.0, "moved": 0.0, "run": false, "engaged": false, "flanked": 0, "leader": center, "shot_at": 0.0}
+		"charge_t": 0.0, "moved": 0.0, "run": false, "fire_at_will": true, "melee_mode": false, "engaged": false, "flanked": 0, "leader": center, "shot_at": 0.0}
 	_next += 1
 	squads.append(sq)
 	for i in n:
@@ -70,7 +67,7 @@ func _squad(side: int, name: String, kind: String, center: Vector2, face: Vector
 ## enemy_n ≥ 0 — точна кількість ворожих ватаг (для тренувального бою), інакше — за силою загону.
 func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool, enemy_n := -1) -> void:
 	enemy = enemy_kind if ENEMIES.has(enemy_kind) else "zaloha"
-	tactic = tac if TACTICS.has(tac) else "lob"
+	tactic = tac
 	osavul = has_osavul
 	var buvalyi := false
 	var n := party.size()
@@ -106,15 +103,9 @@ func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool, enem
 		if "spivak" in tr:
 			sq["spivak"] = true
 			sq["morale"] = float(sq["morale"]) + 10.0
-		match tactic:
-			"lob":
-				sq["atk"] = float(sq["atk"]) * 1.25
-				sq["def"] = float(sq["def"]) * 0.85
-				sq["speed"] = 17.0
-			"vohon":
-				sq["acc"] = 0.17
+		sq["acc"] = 0.14
 		for m in sq["men"]:
-			m["ammo"] = 4 if tactic == "vohon" else 2
+			m["ammo"] = AMMO
 		our_men += size
 	var e: Dictionary = ENEMIES[enemy]
 	var ud: Dictionary = UNIT[e["unit"]]
@@ -139,21 +130,6 @@ func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool, enem
 		sq["morale0"] = sq["morale"]
 	_make_hills()
 	_assign_roles(line_dir)
-	if tactic == "zasidka":
-		ambush_ok = randf() < (0.6 + (0.25 if buvalyi else 0.0))
-		if ambush_ok:
-			for sq in enemy_squads():
-				sq["morale"] = float(sq["morale"]) - 25.0
-				for m in sq["men"]:
-					if randf() < 0.12:
-						m["down"] = true
-				_refresh(sq)
-				_place(sq)
-			log.append("Засідка вдалася: ворог отямився, коли вже було пізно.")
-		else:
-			for sq in our_squads():
-				sq["morale"] = float(sq["morale"]) - 15.0
-			log.append("Засідку помітили. Довелося битися з незручного місця.")
 
 
 # ---------- Рельєф ----------
@@ -219,6 +195,7 @@ func _centroid(list: Array) -> Vector2:
 
 
 func _ai_move(sq: Dictionary, dest: Vector2, face: Vector2, run := false) -> void:
+	sq["melee_mode"] = false
 	sq["order"] = "move"
 	sq["dest"] = _clamp(dest)
 	sq["dest_face"] = face.normalized()
@@ -226,10 +203,11 @@ func _ai_move(sq: Dictionary, dest: Vector2, face: Vector2, run := false) -> voi
 	sq["run"] = run
 
 
-func _ai_attack(sq: Dictionary, tg: Dictionary, run := false) -> void:
+func _ai_attack(sq: Dictionary, tg: Dictionary, run := false, melee := true) -> void:
 	sq["order"] = "attack"
 	sq["target"] = tg["id"]
 	sq["run"] = run
+	sq["melee_mode"] = melee
 
 
 ## Раз на пів секунди ворожий «отаман» роздає накази.
@@ -298,6 +276,7 @@ func _ai_line(sq: Dictionary, near: Dictionary, d: float, front: Vector2, our_c:
 		_ai_move(sq, Vector2(sq["center"]) + front * minf(d - (rng - 18.0), depth - (rng - 30.0)), front)
 	else:
 		sq["order"] = "idle"
+		sq["melee_mode"] = false
 		sq["target"] = near["id"]
 		sq["dest_face"] = (Vector2(near["center"]) - Vector2(sq["center"])).normalized().lerp(front, 0.5).normalized()
 		sq["dest"] = sq["center"]
@@ -466,6 +445,21 @@ func order_hold(id: int) -> void:
 	sq["hold_bonus"] = true
 
 
+## Перемикачі як в Empire: стрільба за готовністю і рукопашна.
+func set_fire_at_will(id: int, on: bool) -> void:
+	var sq = squad_by_id(id)
+	if sq != null:
+		sq["fire_at_will"] = on
+
+
+func set_melee(id: int, on: bool) -> void:
+	var sq = squad_by_id(id)
+	if sq != null:
+		sq["melee_mode"] = on
+		if on and sq["order"] == "attack":
+			sq["run"] = true
+
+
 func attack_all() -> void:
 	for sq in our_squads():
 		if active(sq):
@@ -488,10 +482,25 @@ func _shooters(sq: Dictionary) -> Array:
 	return lm.slice(0, mini(lm.size(), cols_eff(sq) * 2)).filter(func(m): return int(m["ammo"]) > 0)
 
 
+func _volley_target(sq: Dictionary) -> Variant:
+	var tg = squad_by_id(int(sq["target"]))
+	if tg != null and active(tg) and in_sight(sq, tg, 30.0):
+		return tg
+	var best = null
+	var bd := INF
+	for o in squads:
+		if o["side"] != sq["side"] and active(o) and in_sight(sq, o, 30.0):
+			var d: float = sq["center"].distance_to(o["center"])
+			if d < bd:
+				bd = d
+				best = o
+	return best
+
+
 func can_volley(id: int) -> bool:
 	var sq = squad_by_id(id)
 	return sq != null and active(sq) and float(sq["volley_cd"]) <= 0.0 and not sq["engaged"] and not done \
-		and not _shooters(sq).is_empty() and _shoot_target(sq, 30.0) != null
+		and not _shooters(sq).is_empty() and _volley_target(sq) != null
 
 
 ## «Залп!»: два передні ряди стріляють разом, влучніше.
@@ -499,7 +508,7 @@ func volley(id: int) -> void:
 	if not can_volley(id):
 		return
 	var sq = squad_by_id(id)
-	var tg = _shoot_target(sq, 30.0)
+	var tg = _volley_target(sq)
 	for m in _shooters(sq):
 		_fire(sq, m, tg, 1.5)
 	sq["volley_cd"] = VOLLEY_CD
@@ -618,7 +627,7 @@ func _find_contacts() -> void:
 ## Перша мить зіткнення: хто біг — б'є з розгону; удар у бік чи спину лякає.
 func _on_clash(att: Dictionary, vict: Dictionary) -> void:
 	if float(att["moved"]) > 1.5:
-		att["charge_t"] = 4.0 if tactic == "lob" and att["side"] == 0 else 2.5
+		att["charge_t"] = 3.5 if att["run"] else 2.5
 	var sh := side_hit(vict, att)
 	if sh == "flank":
 		vict["morale"] = float(vict["morale"]) - 12.0
@@ -657,6 +666,11 @@ func _think(sq: Dictionary) -> void:
 			if n != null:
 				sq["target"] = n["id"]
 				sq["order"] = "attack"
+				tg = n
+		if tg != null:
+			# «Бій без мене»: проти рушничної лінії найкраще одразу в шаблі, бігом на останніх кроках
+			sq["melee_mode"] = true
+			sq["run"] = sq["center"].distance_to(tg["center"]) < 110.0
 
 
 func _turn(sq: Dictionary, want: Vector2, dt: float, rate := 0.9) -> void:
@@ -697,7 +711,7 @@ func _move_squad(sq: Dictionary, dt: float) -> void:
 			if tg != null:
 				var d: float = sq["center"].distance_to(tg["center"])
 				var can_shoot: bool = float(sq["range"]) > 0.0 and not _shooters(sq).is_empty()
-				var want_shoot: bool = can_shoot and (sq["side"] == 1 or tactic == "vohon")
+				var want_shoot: bool = can_shoot and not sq["melee_mode"]
 				if want_shoot and d <= float(sq["range"]) - 10.0:
 					_turn(sq, tg["center"] - sq["center"], dt)
 					return
@@ -774,7 +788,7 @@ func _melee(att: Dictionary, vict: Dictionary, dt: float) -> void:
 		"flank": mult = FLANK_MULT
 		"rear": mult = REAR_MULT
 	if float(att["charge_t"]) > 0.0:
-		mult *= 1.7 if tactic == "lob" and att["side"] == 0 else 1.4
+		mult *= 1.6
 	mult *= height_bonus(att["center"], vict["center"])     # згори вниз б'ють сильніше
 	var df := float(vict["def"]) * (1.3 if vict["hold_bonus"] else 1.0)
 	var morale_f := clampf(float(att["morale"]) / 60.0, 0.6, 1.2)
@@ -803,12 +817,40 @@ func _kill(sq: Dictionary, from: Vector2, fear := 1.0) -> void:
 	sq["morale"] = float(sq["morale"]) - LOSS_MORALE / float(sq["n0"]) * fear
 
 
+## Хто в полі зору стрільців: перед фронтом (±70°) і в досяжності.
+func in_sight(sq: Dictionary, tg: Dictionary, extra := 0.0) -> bool:
+	var d: Vector2 = Vector2(tg["center"]) - Vector2(sq["center"])
+	var l := d.length()
+	if l > float(sq["range"]) + height(sq["center"]) + extra:
+		return false
+	return l < 1.0 or Vector2(sq["face"]).dot(d / l) >= FIRE_ARC
+
+
+## Ціль для стрільби: наказана (якщо в полі зору), інакше — найближча в полі зору, коли «за готовністю».
+func fire_target(sq: Dictionary) -> Variant:
+	var tg = squad_by_id(int(sq["target"]))
+	if tg != null and active(tg) and in_sight(sq, tg) and sq["order"] == "attack":
+		return tg
+	if not sq["fire_at_will"]:
+		return null
+	var best = null
+	var bd := INF
+	for o in squads:
+		if o["side"] == sq["side"] or not active(o) or not in_sight(sq, o):
+			continue
+		var d: float = sq["center"].distance_to(o["center"])
+		if d < bd:
+			bd = d
+			best = o
+	return best
+
+
 func _shoot(sq: Dictionary, dt: float) -> void:
 	if not active(sq) or sq["engaged"] or float(sq["range"]) <= 0.0:
 		return
-	if sq["order"] == "move":
+	if sq["order"] == "move" or (sq["melee_mode"] and sq["order"] == "attack"):
 		return
-	var tg = _shoot_target(sq)
+	var tg = fire_target(sq)
 	if tg == null:
 		return
 	for m in _shooters(sq):

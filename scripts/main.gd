@@ -879,19 +879,8 @@ func _test_setup_open() -> void:
 	ep.custom_minimum_size = Vector2(44, 44)
 	en.add_child(ep)
 	v.add_child(en)
-	v.add_child(_label("Тактика:", 18, C_MUTED))
 	var tr_row := HBoxContainer.new()
 	tr_row.add_theme_constant_override("separation", 8)
-	for tac in BattleSim.TACTICS:
-		var tt: String = tac
-		var tb := _button(BattleSim.TACTICS[tac]["name"], func():
-			_test_tac = tt
-			_test_setup_open())
-		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if tac == _test_tac:
-			tb.add_theme_color_override("font_color", C_GOLD)
-			tb.text = "▶ " + tb.text
-		tr_row.add_child(tb)
 	var os := _button(("✓ " if setup["osavul"] else "") + "Осавул (менше поранених)", func():
 		setup["osavul"] = not setup["osavul"]
 		_test_setup_open())
@@ -909,7 +898,7 @@ func _test_setup_open() -> void:
 	var start := _button("До бою!", func():
 		_test_ui.queue_free()
 		_test_ui = null
-		_open_battle(-1, _test_tac, "zaloha"), units.is_empty())
+		_open_battle(-1, "", "zaloha"), units.is_empty())
 	start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	start.add_theme_color_override("font_color", C_GOLD)
 	go.add_child(start)
@@ -2083,6 +2072,7 @@ func _next_popup() -> void:
 const BattleSim = preload("res://scripts/battle.gd")
 const BattleView = preload("res://scripts/battle_view.gd")
 const BattleView3D = preload("res://scripts/battle_view_3d.gd")
+const UnitCard = preload("res://scripts/unit_card.gd")
 const ENEMY_INTRO := {
 	"rozizd": "Загін наздогнав татарський роз'їзд! Вершники кружляють довкола, вже беруться за луки.",
 	"zaloha": "На шляху турецька залога. Яничари стали в ряд, рушниці напоготові.",
@@ -2103,17 +2093,13 @@ func _show_battle_choice(eid: int, test_enemy := "") -> void:
 	var names: Array[String] = []
 	for p in party:
 		names.append("ти сам" if p["kind"] == "hero" else p["name"])
-	var text := "[color=#6b4a2a]Гонець від загону:[/color]\n\n%s\n\n[b]%s.[/b] %s\n\nНаших %d: %s. Як бити?" % [
+	var text := "[color=#6b4a2a]Гонець від загону:[/color]\n\n%s\n\n[b]%s.[/b] %s\n\nНаших %d: %s." % [
 		ENEMY_INTRO[enemy], en["name"], en["desc"], party.size(), ", ".join(names)]
-	var choices: Array = []
-	for tac in ["zasidka", "lob", "vohon"]:
-		var tt: String = tac
-		var why := G.tactic_reason(eid, tac) if eid >= 0 else ""
-		var td: Dictionary = BattleSim.TACTICS[tac]
-		var t := "%s — %s" % [td["name"], td["desc"]]
-		if why != "":
-			t += "\n" + why
-		choices.append({"text": t, "disabled": why != "", "cb": func(): _open_battle(eid, tt, enemy)})
+	var choices: Array = [{"text": "До бою! (командуєш сам)", "cb": func(): _open_battle(eid, "", enemy)}]
+	if eid >= 0:
+		choices.append({"text": "Бій без мене (одразу результат)", "cb": func():
+			var res := G.auto_battle(eid, "")
+			show_dialog("Бій", res, [{"text": "Далі", "cb": func(): pass}])})
 	show_dialog("Тренувальний бій" if eid < 0 else "Бій!", text, choices)
 
 
@@ -2138,7 +2124,7 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 16)
 	v.add_child(head)
-	var ttl := _title("%s · %s" % [BattleSim.ENEMIES[b.enemy]["name"], BattleSim.TACTICS[tac]["name"]], 24)
+	var ttl := _title("Бій: " + String(BattleSim.ENEMIES[b.enemy]["name"]).to_lower(), 24)
 	ttl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	ttl.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	head.add_child(ttl)
@@ -2163,14 +2149,26 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	hint.clip_text = true
 	hint.custom_minimum_size = Vector2(10, 0)
 	v.add_child(hint)
-	# картки ватаг
+	# низ: картки ватаг (як у Shogun) і кнопки наказів
+	var bottom := HBoxContainer.new()
+	bottom.add_theme_constant_override("separation", 10)
+	v.add_child(bottom)
 	var cards := HBoxContainer.new()
-	cards.add_theme_constant_override("separation", 8)
-	v.add_child(cards)
+	cards.add_theme_constant_override("separation", 6)
+	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(cards)
 	_battle_cards = {}
-	for sq in b.our_squads():
+	var ours: Array = b.our_squads()
+	var cw := 96 if ours.size() <= 5 else (80 if ours.size() <= 6 else 60)
+	for i in ours.size():
+		var sq: Dictionary = ours[i]
 		var id: int = sq["id"]
-		var c := _button("", func():
+		var c = UnitCard.new()
+		var tint: Color = _battle_view._cloth(sq) if _battle_view.has_method("_cloth") else _battle_view.squad_color(sq)
+		c.setup(b, _battle_view, id, i + 1, tint)
+		c.custom_minimum_size = Vector2(cw, 112)
+		c.pressed.connect(func():
+			Snd.play("click")
 			if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META):
 				if id in _battle_view.selected:
 					_battle_view.selected.erase(id)
@@ -2178,26 +2176,32 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 					_battle_view.selected.append(id)
 			else:
 				_battle_view.select_only(id))
-		c.custom_minimum_size = Vector2(0, 46)
-		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		c.size_flags_stretch_ratio = 1.0
-		c.clip_text = true
-		c.add_theme_font_size_override("font_size", 15)
 		cards.add_child(c)
 		_battle_cards[id] = c
-	var all := _button("Усі ватаги", func(): _battle_view.select_all())
-	all.custom_minimum_size = Vector2(150, 46)
-	all.add_theme_font_size_override("font_size", 17)
+	var all := _button("Усі", func(): _battle_view.select_all())
+	all.custom_minimum_size = Vector2(56, 112)
+	all.add_theme_font_size_override("font_size", 15)
 	cards.add_child(all)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	v.add_child(row)
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	bottom.add_child(grid)
+	var sel_ids := func() -> Array: return _battle_view.selected
 	_battle_btns = {
 		"volley": _button("Залп!", func():
-			for id in _battle_view.selected:
+			for id in sel_ids.call():
 				b.volley(id)),
+		"fire": _button("За готовністю", func():
+			var on: bool = not _all_selected(b, "fire_at_will")
+			for id in sel_ids.call():
+				b.set_fire_at_will(id, on)),
+		"melee": _button("Рукопашна", func():
+			var on: bool = not _all_selected(b, "melee_mode")
+			for id in sel_ids.call():
+				b.set_melee(id, on)),
 		"hold": _button("Стояти", func():
-			for id in _battle_view.selected:
+			for id in sel_ids.call():
 				b.order_hold(id)),
 		"charge": _button("Усі в атаку", func(): b.attack_all()),
 		"pause": _button("Пауза", func(): _battle_view.paused = not _battle_view.paused),
@@ -2208,11 +2212,10 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	}
 	for k in _battle_btns:
 		var bt: Button = _battle_btns[k]
-		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bt.custom_minimum_size = Vector2(0, 48)
+		bt.custom_minimum_size = Vector2(150, 53)
 		bt.clip_text = true
-		bt.add_theme_font_size_override("font_size", 18)
-		row.add_child(bt)
+		bt.add_theme_font_size_override("font_size", 14)
+		grid.add_child(bt)
 	_update_battle_ui()
 
 
@@ -2220,22 +2223,12 @@ func _update_battle_ui() -> void:
 	if _battle_ui == null or _battle_view == null:
 		return
 	var b = _battle_view.sim
-	_battle_hint.text = "ЛКМ — вибрати (Shift — додати, рамка — кількох, 1–9, Ctrl+A). ПКМ — іти / атакувати, двічі — бігом, протягнути — лінія. Колесо — наближення, середня / WASD — рух, пробіл — пауза."
+	_battle_hint.text = "ЛКМ — вибрати (Shift — додати, рамка, 1–9, Ctrl+A). ПКМ — іти / атакувати, двічі — бігом, протягнути — лінія. F — за готовністю, R — рукопашна, V — залп, H — стояти, пробіл — пауза. Колесо, WASD, Q/E — камера."
 	_battle_status.text = "Наші %d/%d · Вороги %d/%d" % [b.alive(0).size(), b.total(0), b.alive(1).size(), b.total(1)]
 	_battle_log.text = b.log[-1] if not b.log.is_empty() else "Ворог на виду."
 	for id in _battle_cards:
-		var sq = b.squad_by_id(id)
-		var c: Button = _battle_cards[id]
-		var live: int = b.live_men(sq).size()
-		var sel: bool = id in _battle_view.selected
-		var st := ""
-		if sq["routed"]:
-			st = " · тікає" if live > 0 else " · розбита"
-		elif sq["order"] == "hold":
-			st = " · стоїть"
-		c.text = "%s%s %d/%d ⁍%d дух %d%s" % ["▶" if sel else "", sq["name"], live, sq["men"].size(), b.ammo(sq), maxi(0, int(sq["morale"])), st]
-		c.disabled = not b.active(sq) or b.done
-		c.add_theme_color_override("font_color", _battle_view.squad_color(sq).lightened(0.45) if not sel else C_GOLD)
+		_battle_cards[id].refresh()
+		_battle_cards[id].disabled = not b.active(b.squad_by_id(id)) or b.done
 	var can_v := false
 	var cd := 0.0
 	for id in _battle_view.selected:
@@ -2245,11 +2238,26 @@ func _update_battle_ui() -> void:
 	_battle_btns["volley"].disabled = b.done or not can_v
 	_battle_btns["volley"].text = "Залп!" if can_v or cd <= 0.0 else "Залп · %d" % ceili(cd)
 	_battle_btns["hold"].disabled = b.done or _battle_view.selected.is_empty()
+	var none: bool = _battle_view.selected.is_empty()
+	_battle_btns["fire"].text = ("✓ " if _all_selected(b, "fire_at_will") else "✗ ") + "За готовністю"
+	_battle_btns["fire"].disabled = b.done or none
+	_battle_btns["melee"].text = ("✓ " if _all_selected(b, "melee_mode") else "") + "Рукопашна"
+	_battle_btns["melee"].disabled = b.done or none
 	_battle_btns["charge"].disabled = b.done
 	_battle_btns["pause"].text = "Далі ▶" if _battle_view.paused else "Пауза"
 	_battle_btns["pause"].disabled = b.done
 	_battle_btns["retreat"].disabled = b.done
 	_battle_btns["skip"].disabled = b.done
+
+
+## Чи в усіх вибраних ватаг увімкнений режим key.
+func _all_selected(b, key: String) -> bool:
+	if _battle_view.selected.is_empty():
+		return false
+	for id in _battle_view.selected:
+		if not b.squad_by_id(id)[key]:
+			return false
+	return true
 
 
 func _close_battle() -> void:

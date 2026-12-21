@@ -2861,12 +2861,8 @@ func battle_party(eid: int) -> Array:
 	return out
 
 
-func tactic_reason(eid: int, tac: String) -> String:
-	if tac == "vohon":
-		var need := battle_party(eid).size() * VOHON_POWDER
-		if res["powder"] < need:
-			return "Потрібно ще пороху: %d" % need
-	return ""
+func tactic_reason(_eid: int, _tac: String) -> String:
+	return ""     # тактик до бою більше нема
 
 
 ## Створює бій для походу. Порох за «вогонь» береться одразу.
@@ -2874,8 +2870,6 @@ func new_battle(eid: int, tac: String) -> Variant:
 	var e = expedition_by_id(eid)
 	if e == null or tactic_reason(eid, tac) != "":
 		return null
-	if tac == "vohon":
-		res["powder"] -= battle_party(eid).size() * VOHON_POWDER
 	var b = BattleSim.new()
 	b.setup(battle_party(eid), e.get("enemy", "zaloha"), tac, war_death_mult() < 1.0)
 	return b

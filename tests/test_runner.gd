@@ -747,9 +747,8 @@ func _battle_tests() -> void:
 	_check(G.popups.filter(func(p): return p["type"] == "battle").size() == 1, "після перезапуску бій не загубився")
 	e = G.expeditions[0]
 	var pw0: float = G.res["powder"]
-	_check(G.tactic_reason(int(e["id"]), "vohon") == "", "на вогонь пороху вистачає")
-	var b = G.new_battle(int(e["id"]), "vohon")
-	_check(G.res["powder"] == pw0 - 6, "вогонь з рушниць бере ще 6 пороху")
+	var b = G.new_battle(int(e["id"]), "")
+	_check(G.res["powder"] == pw0, "без тактик бій не бере додаткового пороху")
 	b.run_auto()
 	var won: bool = b.won
 	var m0: float = e["mult"]
@@ -775,7 +774,28 @@ func _dev_tests() -> void:
 	_check(G.talers == t0 + 1000 and G.chervintsi == c0 + 100, "меню «Тест»: +1000 тал. і +100 червінців")
 	G.dev_fill_storage()
 	_check(int(G.res["wood"]) >= G.storage(), "меню «Тест»: повна комора")
-	var tb = G.dev_battle("zaloha", "zasidka")
+	# стрільба за готовністю, поле зору, рукопашна
+	var bf2 = load("res://scripts/battle.gd").new(); bf2.setup([{"kind": "kozak", "traits": [], "id": 0}], "zaloha", "", false, 1)
+	bf2.hills = []
+	var u2: Dictionary = bf2.our_squads()[0]
+	var e2: Dictionary = bf2.enemy_squads()[0]
+	u2["center"] = Vector2(400, 500); u2["face"] = Vector2(1, -1).normalized(); bf2._place(u2)
+	e2["center"] = Vector2(460, 440); e2["face"] = -Vector2(u2["face"]); bf2._place(e2)
+	e2["order"] = "hold"
+	for m in e2["men"]: m["ammo"] = 0
+	_check(bf2.fire_target(u2) != null, "ворог перед фронтом у досяжності — стріляють самі")
+	bf2.set_fire_at_will(u2["id"], false)
+	_check(bf2.fire_target(u2) == null, "стрільбу за готовністю вимкнули — без наказу не стріляють")
+	bf2.set_fire_at_will(u2["id"], true)
+	u2["face"] = Vector2(-1, 1).normalized()
+	_check(bf2.fire_target(u2) == null, "ворог за спиною — поза полем зору, не стріляють")
+	u2["face"] = Vector2(1, -1).normalized()
+	bf2.set_melee(u2["id"], true)
+	bf2.order_attack(u2["id"], e2["id"])
+	var am0: int = bf2.ammo(u2)
+	for st in 25: bf2.step(0.2)
+	_check(bf2.live_men(u2).all(func(m): return int(m["ammo"]) == bf2.AMMO) and (u2["engaged"] or bf2.live_men(e2).size() < e2["men"].size()), "рукопашна: біжать у шаблі, набоїв не витрачають")
+	var tb = G.dev_battle("zaloha", "")
 	var n_before := G.people.size()
 	tb.run_auto()
 	_check(tb.done and G.people.size() == n_before and tb.our_squads().size() == G.dev_setup["units"].size() and tb.enemy_squads().size() == int(G.dev_setup["enemy_n"]), "тренувальний бій за набором: наших %d, ворожих %d, без наслідків" % [tb.our_squads().size(), tb.enemy_squads().size()])
