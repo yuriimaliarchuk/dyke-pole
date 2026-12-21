@@ -378,7 +378,7 @@ func load_game() -> bool:
 	for e in expeditions:
 		if e.get("waiting", false):
 			if e["kind"] == "war" and e.get("battle_done", false) and not e.get("fought", false):
-				popups.append({"type": "battle", "exp": int(e["id"]), "enemy": e.get("enemy", "rozizd")})
+				popups.append({"type": "battle", "exp": int(e["id"]), "enemy": e.get("enemy", "zaloha")})
 			else:
 				e["waiting"] = false
 	# Офлайн-прогрес
@@ -2813,7 +2813,7 @@ func expedition_by_id(eid: int) -> Variant:
 # ================= Бої =================
 
 const BattleSim = preload("res://scripts/battle.gd")
-const ENEMY_KINDS := ["rozizd", "zaloha", "chambul"]
+const ENEMY_KINDS := ["zaloha"]   # кіннота ("rozizd", "chambul") поки відкладена
 const VOHON_POWDER := 2          # додатковий порох на кожного для «вогню з рушниць»
 const WOUND_H := 24.0
 const WIN_MULT := 1.4
@@ -2850,7 +2850,7 @@ func new_battle(eid: int, tac: String) -> Variant:
 	if tac == "vohon":
 		res["powder"] -= battle_party(eid).size() * VOHON_POWDER
 	var b = BattleSim.new()
-	b.setup(battle_party(eid), e.get("enemy", "rozizd"), tac, war_death_mult() < 1.0)
+	b.setup(battle_party(eid), e.get("enemy", "zaloha"), tac, war_death_mult() < 1.0)
 	return b
 
 

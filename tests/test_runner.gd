@@ -662,7 +662,7 @@ func _battle_tests() -> void:
 	var any_dead := false
 	var any_wounded := false
 	for i in 6:
-		var b1 = BS.new(); b1.setup(nai, "chambul", "lob", false); b1.run_auto()
+		var b1 = BS.new(); b1.setup(nai, "zaloha", "lob", false); b1.run_auto()
 		var c1: Dictionary = b1.casualties()
 		if not c1["dead"].is_empty(): any_dead = true
 		if not c1["wounded"].is_empty(): any_wounded = true
@@ -676,7 +676,7 @@ func _battle_tests() -> void:
 	bv.volley(sq0["id"])
 	_check(bv.ammo(sq0) == a0 - sq0["men"].size() and not bv.can_volley(sq0["id"]), "залп ватаги: кожен витратив заряд, далі перезарядка")
 	# накази: іти й атакувати
-	var bm = BS.new(); bm.setup(koz, "rozizd", "lob", false)
+	var bm = BS.new(); bm.setup(koz, "zaloha", "lob", false)
 	var s1: Dictionary = bm.our_squads()[1]
 	var c0: Vector2 = s1["center"]
 	bm.order_move(s1["id"], c0 + Vector2(0, -100))
@@ -737,7 +737,7 @@ func _dev_tests() -> void:
 	_check(G.talers == t0 + 1000 and G.chervintsi == c0 + 100, "меню «Тест»: +1000 тал. і +100 червінців")
 	G.dev_fill_storage()
 	_check(int(G.res["wood"]) >= G.storage(), "меню «Тест»: повна комора")
-	var tb = G.dev_battle("rozizd", "zasidka")
+	var tb = G.dev_battle("zaloha", "zasidka")
 	var n_before := G.people.size()
 	tb.run_auto()
 	_check(tb.done and G.people.size() == n_before and tb.our_squads().size() == G.dev_battle_party().size(), "тренувальний бій без наслідків, ватаг %d" % tb.our_squads().size())

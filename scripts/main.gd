@@ -912,9 +912,9 @@ func _open_dev() -> void:
 	])
 	var wexp = G.dev_war_expedition()
 	sec.call("Бої (тренувальний бій — люди з хутора, без наслідків)", [
-		_dev_go("Бій: роз'їзд", func(): _show_battle_choice(-1, "rozizd"), G.dev_battle_party().is_empty()),
+		# _dev_go("Бій: роз'їзд", func(): _show_battle_choice(-1, "rozizd"), G.dev_battle_party().is_empty()),
 		_dev_go("Бій: залога", func(): _show_battle_choice(-1, "zaloha"), G.dev_battle_party().is_empty()),
-		_dev_go("Бій: чамбул", func(): _show_battle_choice(-1, "chambul"), G.dev_battle_party().is_empty()),
+		# _dev_go("Бій: чамбул", func(): _show_battle_choice(-1, "chambul"), G.dev_battle_party().is_empty()),
 		_dev_go("Бій у поході зараз", func(): G.dev_battle_now(), wexp == null),
 		_dev_go("Завершити походи", func(): G.dev_finish_expeditions(), G.expeditions.is_empty()),
 	])
@@ -1975,6 +1975,8 @@ func _show_battle_choice(eid: int, test_enemy := "") -> void:
 		return
 	var enemy: String = test_enemy if test_enemy != "" else e["enemy"]
 	Snd.play("battle")
+	if not BattleSim.ENEMIES.has(enemy):
+		enemy = "zaloha"
 	var en: Dictionary = BattleSim.ENEMIES[enemy]
 	var party: Array = G.battle_party(eid) if eid >= 0 else G.dev_battle_party()
 	var names: Array[String] = []
@@ -1994,7 +1996,7 @@ func _show_battle_choice(eid: int, test_enemy := "") -> void:
 	show_dialog("Тренувальний бій" if eid < 0 else "Бій!", text, choices)
 
 
-func _open_battle(eid: int, tac: String, test_enemy := "rozizd") -> void:
+func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	var b = G.new_battle(eid, tac) if eid >= 0 else G.dev_battle(test_enemy, tac)
 	if b == null:
 		return

@@ -16,14 +16,16 @@ const VOLLEY_CD := 18.0
 const AUTO_FIRE := 1.0        # ватага без наказу стріляє по тих, хто в досяжності
 
 const ENEMIES := {
-	"rozizd": {"name": "Татарський роз'їзд", "desc": "Швидка кіннота з шаблями. Налітає й тисне.", "unit": "rider", "per": 1.9, "squad": 8},
+	# Кінноту поки відклали: бої лише піхота проти піхоти. Щоб повернути — розкоментувати
+	# ці рядки, вершників у UNIT нижче й у game.gd ENEMY_KINDS, а також кнопки в меню «Тест».
+	# "rozizd": {"name": "Татарський роз'їзд", "desc": "Швидка кіннота з шаблями. Налітає й тисне.", "unit": "rider", "per": 1.9, "squad": 8},
 	"zaloha": {"name": "Турецька залога", "desc": "Піхота з рушницями. Б'є здалеку, повільна.", "unit": "janissary", "per": 1.5, "squad": 10},
-	"chambul": {"name": "Ногайський чамбул", "desc": "Багато легких вершників. Поодинці слабкі, разом — хмара.", "unit": "nogai", "per": 3.0, "squad": 12},
+	# "chambul": {"name": "Ногайський чамбул", "desc": "Багато легких вершників. Поодинці слабкі, разом — хмара.", "unit": "nogai", "per": 3.0, "squad": 12},
 }
 const UNIT := {
-	"rider":     {"hp": 30.0, "atk": 3.0, "def": 0.5, "speed": 28.0, "range": 0.0, "ammo": 0},
+	# "rider":     {"hp": 30.0, "atk": 3.0, "def": 0.5, "speed": 28.0, "range": 0.0, "ammo": 0},
 	"janissary": {"hp": 33.0, "atk": 2.6, "def": 1.0, "speed": 11.0, "range": 135.0, "ammo": 6},
-	"nogai":     {"hp": 18.0, "atk": 2.4, "def": 0.2, "speed": 31.0, "range": 0.0, "ammo": 0},
+	# "nogai":     {"hp": 18.0, "atk": 2.4, "def": 0.2, "speed": 31.0, "range": 0.0, "ammo": 0},
 }
 const TACTICS := {
 	"zasidka": {"name": "Засідка", "desc": "Вдарити першими з укриття. Якщо вдасться — ворог розбитий ще до бою. Бувалий допомагає."},
@@ -39,7 +41,7 @@ var done := false
 var won := false
 var retreated := false
 var tactic := "lob"
-var enemy := "rozizd"
+var enemy := "zaloha"
 var ambush_ok := false
 var osavul := false
 var auto_ours := false
@@ -67,7 +69,7 @@ func _squad(side: int, name: String, kind: String, center: Vector2, face: Vector
 
 ## party: люди загону (кожен — отаман ватаги).
 func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool) -> void:
-	enemy = enemy_kind
+	enemy = enemy_kind if ENEMIES.has(enemy_kind) else "zaloha"
 	tactic = tac if TACTICS.has(tac) else "lob"
 	osavul = has_osavul
 	var buvalyi := false
