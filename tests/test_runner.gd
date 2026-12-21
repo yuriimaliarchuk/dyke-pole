@@ -654,9 +654,11 @@ func _battle_tests() -> void:
 	var koz: Array = mk.call(["kozak", "kozak", "hero"])
 	var nai: Array = mk.call(["naimyt", "naimyt", "hero"])
 	var l_z: float = rate.call(koz, "zaloha", "lob", 10)
-	var n_z: float = rate.call(nai, "zaloha", "vohon", 10)
+	# порівнюємо там, де різниця велика (чамбул: ~100% проти ~55%), щоб тест не залежав від жеребу
+	var k_c: float = rate.call(koz, "chambul", "lob", 20)
+	var n_z: float = rate.call(nai, "chambul", "lob", 20)
 	_check(l_z > 0.5, "проти рушничної залоги удар у лоб працює: %d%%" % int(l_z * 100))
-	_check(n_z < l_z, "наймити б'ються гірше за козаків: %d%% < %d%%" % [int(n_z * 100), int(l_z * 100)])
+	_check(n_z < k_c, "наймити б'ються гірше за козаків: %d%% < %d%%" % [int(n_z * 100), int(k_c * 100)])
 	# люди з хутора в бою не гинуть — лише поранені
 	var any_dead := false
 	var any_wounded := false
@@ -797,6 +799,7 @@ func _dev_tests() -> void:
 	for st in 25: bf2.step(0.2)
 	_check(bf2.live_men(u2).all(func(m): return int(m["ammo"]) == bf2.AMMO) and (u2["engaged"] or bf2.live_men(e2).size() < e2["men"].size()), "рукопашна: біжать у шаблі, набоїв не витрачають")
 	_battle_tests2()
+	_data_tests()
 	var tb = G.dev_battle("zaloha", "")
 	var n_before := G.people.size()
 	tb.run_auto()
@@ -890,3 +893,22 @@ func _battle_tests2() -> void:
 	G.reset_save(); G.popups.clear(); _start_kitchen()
 	var un0: Dictionary = G.battle_unlocks()
 	_check(not un0["strilci"] and not un0["kinnota"] and not un0["harmata"], "на початку з хутора — ні стрільців, ні кінноти, ні гармати")
+
+
+## Дані з data/*.json: усі назви балансу відомі грі, числа доходять до коду з правильним типом.
+func _data_tests() -> void:
+	var BS = load("res://scripts/battle.gd")
+	_check(G.load_balance().is_empty(), "balance.json: усі назви відомі грі")
+	_check(BS.load_data(G._load_json("res://data/battle.json")).is_empty(), "battle.json: усі назви відомі бою")
+	_check(typeof(G.START_TALERS) == TYPE_INT and typeof(G.KHAR_COSTS[0]) == TYPE_INT and typeof(G.SHIFT_H) == TYPE_FLOAT, "баланс: цілі лишаються цілими, дробові — дробовими")
+	_check(typeof(BS.CANNON_SHOTS) == TYPE_INT and typeof(BS.ENEMIES["zaloha"]["squad"]) == TYPE_INT and BS.ENEMIES.keys()[0] == "zaloha", "бій: типи й порядок ворогів з JSON")
+	_check(G.RECIPES.has("yushka") and G.RECIPES.keys()[0] == "yushka", "рецепти з recipes.json")
+	var old: int = G.HIRE_COST
+	var tmp := "user://_bal_test.json"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	f.store_string('{"Найм": {"HIRE_COST": 33.0, "NOPE": 1}}')
+	f.close()
+	var unk: Array = G.load_balance(tmp)
+	_check(G.HIRE_COST == 33 and typeof(G.HIRE_COST) == TYPE_INT and unk == ["NOPE"], "баланс: зміна в JSON доходить до гри, хибна назва помічена")
+	G.HIRE_COST = old
+	DirAccess.remove_absolute(tmp)

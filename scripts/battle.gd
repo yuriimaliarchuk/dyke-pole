@@ -8,43 +8,72 @@ extends RefCounted
 const FIELD := 900.0
 const SP := 5.0               # відстань між бійцями у строю
 const CONTACT := 6.0          # стрій ближче за це до ворожого — рукопашна
-const KR := 0.022             # темп рукопашної: убитих за секунду на бійця фронту на одиницю сили
-const RELOAD := 6.0           # секунд на перезарядку рушниці
-const VOLLEY_CD := 18.0
-const LOSS_MORALE := 55.0     # скільки духу забирає втрата всієї ватаги (ділиться на бійців)
-const FLANK_MULT := 2.0
-const REAR_MULT := 3.0
+static var KR := 0.022             # темп рукопашної: убитих за секунду на бійця фронту на одиницю сили
+static var RELOAD := 6.0           # секунд на перезарядку рушниці
+static var VOLLEY_CD := 18.0
+static var LOSS_MORALE := 55.0     # скільки духу забирає втрата всієї ватаги (ділиться на бійців)
+static var FLANK_MULT := 2.0
+static var REAR_MULT := 3.0
 
-const ENEMIES := {
+static var ENEMIES := {
 	"zaloha": {"name": "Турецька залога", "desc": "Яничари з рушницями, на крилі — татарська кіннота. Б'ють здалеку, у рукопашній тримаються міцно.", "unit": "janissary", "per": 1.45, "squad": 40, "wing": true},
 	"rozizd": {"name": "Татарський роз'їзд", "desc": "Кіннота з шаблями. Налітає з розгону й обходить з флангів.", "unit": "rider", "per": 1.0, "squad": 30},
 	"chambul": {"name": "Ногайський чамбул", "desc": "Багато легких вершників. Поодинці слабкі, разом — хмара.", "unit": "nogai", "per": 1.55, "squad": 36},
 }
-const UNIT := {
+static var UNIT := {
 	"janissary": {"atk": 3.2, "def": 1.2, "speed": 12.0, "range": 120.0, "ammo": 4, "acc": 0.10, "morale": 65.0},
 	"rider": {"atk": 3.4, "def": 0.8, "speed": 30.0, "range": 0.0, "ammo": 0, "acc": 0.0, "morale": 60.0},
 	"nogai": {"atk": 2.5, "def": 0.5, "speed": 33.0, "range": 0.0, "ammo": 0, "acc": 0.0, "morale": 50.0},
 }
 const CAV_KINDS := ["rider", "nogai"]
 ## Типи наших ватаг (обираються на розстановці; деякі — лише коли є будівлі на хуторі).
-const UTYPES := {
+static var UTYPES := {
 	"kozaky": {"name": "Козаки", "short": "КОЗ", "desc": "Рушниця й шабля: 3 заряди, міцні в рукопашній."},
 	"strilci": {"name": "Стрільці", "short": "СТР", "desc": "Добрі рушниці: 5 зарядів, влучніші й далі, але слабші в шаблях. Потрібна кузня 2-го рівня."},
 	"rubaky": {"name": "Рубаки", "short": "РУБ", "desc": "Без рушниць, зате найсильніші в рукопашній і швидші."},
 	"kinnota": {"name": "Кіннота", "short": "КІН", "desc": "На конях: швидкі, страшний удар з розгону, добивають утікачів. Лише козаки й господар. Потрібна варта 2-го рівня."},
 }
 const UTYPE_ORDER := ["kozaky", "strilci", "rubaky", "kinnota"]
-const CANNON_CREW := 12
-const CANNON_RANGE := 270.0
-const CANNON_RELOAD := 10.0
-const CANNON_SHOTS := 12
+static var CANNON_CREW := 12
+static var CANNON_RANGE := 270.0
+static var CANNON_RELOAD := 10.0
+static var CANNON_SHOTS := 12
 const OUR_FACE := Vector2(0.70710678, -0.70710678)
 const LINE_DIR := Vector2(0.70710678, 0.70710678)
 const DEPLOY_BASE := Vector2(300, 600)
-const RAIN_MISFIRE := 0.4
-const AMMO := 3              # зарядів на бійця
-const FIRE_ARC := 0.34       # cos кута поля зору стрільців (~70° в обидва боки від фронту)
-const SQUAD_SIZE := {"hero": 40, "kozak": 40, "naimyt": 30}
+static var RAIN_MISFIRE := 0.4
+static var AMMO := 3              # зарядів на бійця
+static var FIRE_ARC := 0.34       # cos кута поля зору стрільців (~70° в обидва боки від фронту)
+static var SQUAD_SIZE := {"hero": 40, "kozak": 40, "naimyt": 30}
+
+
+## Баланс бою з data/battle.json поверх запасних значень вище (викликає G під час запуску).
+## Повертає назви, яких бій не знає (друкарські помилки) — їх ловить тест.
+static func load_data(d: Variant) -> Array:
+	var U = preload("res://scripts/data_util.gd")
+	var f: Dictionary = U.flatten(d)
+	var unknown: Array = []
+	for k in f:
+		match k:
+			"KR": KR = U.like(KR, f[k])
+			"RELOAD": RELOAD = U.like(RELOAD, f[k])
+			"VOLLEY_CD": VOLLEY_CD = U.like(VOLLEY_CD, f[k])
+			"LOSS_MORALE": LOSS_MORALE = U.like(LOSS_MORALE, f[k])
+			"FLANK_MULT": FLANK_MULT = U.like(FLANK_MULT, f[k])
+			"REAR_MULT": REAR_MULT = U.like(REAR_MULT, f[k])
+			"ENEMIES": ENEMIES = U.like(ENEMIES, f[k])
+			"UNIT": UNIT = U.like(UNIT, f[k])
+			"UTYPES": UTYPES = U.like(UTYPES, f[k])
+			"CANNON_CREW": CANNON_CREW = U.like(CANNON_CREW, f[k])
+			"CANNON_RANGE": CANNON_RANGE = U.like(CANNON_RANGE, f[k])
+			"CANNON_RELOAD": CANNON_RELOAD = U.like(CANNON_RELOAD, f[k])
+			"CANNON_SHOTS": CANNON_SHOTS = U.like(CANNON_SHOTS, f[k])
+			"RAIN_MISFIRE": RAIN_MISFIRE = U.like(RAIN_MISFIRE, f[k])
+			"AMMO": AMMO = U.like(AMMO, f[k])
+			"FIRE_ARC": FIRE_ARC = U.like(FIRE_ARC, f[k])
+			"SQUAD_SIZE": SQUAD_SIZE = U.like(SQUAD_SIZE, f[k])
+			_: unknown.append(k)
+	return unknown
 
 var squads: Array = []
 var shots: Array = []       # {a, b, t} — лише для малювання

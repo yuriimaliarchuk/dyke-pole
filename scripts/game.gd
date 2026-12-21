@@ -1,4 +1,5 @@
 extends Node
+const DataUtil = preload("res://scripts/data_util.gd")
 ## Глобальний стан хутора (autoload "G").
 ## Реальний час: виробництво, їжа, будівництво й походи йдуть, навіть коли гра закрита
 ## (офлайн-прогрес до OFFLINE_CAP_H годин). Уся логіка й баланс тут; UI лише читає стан.
@@ -9,109 +10,103 @@ signal sfx(name: String)  # звук для autoload Snd
 signal popup_ready          # з'явилась подія чи підсумок, який треба показати
 
 # --- Баланс ---
-const START_TALERS := 60
-const START_CHERVINTSI := 20
-const START_RES := {"wood": 30, "fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "salt": 0, "kharch": 40, "pryp": 0}
-const DUTY := 0.15                  # мито на митниці: частка товару (кошовий може змінити, див. duty())
+var START_TALERS := 60
+var START_CHERVINTSI := 20
+var START_RES := {"wood": 30, "fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "salt": 0, "kharch": 40, "pryp": 0}
+var DUTY := 0.15                  # мито на митниці: частка товару (кошовий може змінити, див. duty())
 # Рада й вибори кошового
-const YEAR_H := 4 * 168.0           # рік гри = 4 сезони = 4 тижні
-const ELECTION_WARN_H := 168.0      # попередження за тиждень
-const CAMPAIGN_H := 14 * 24.0       # висування й кампанія — останні два тижні циклу
-const AGITATE_VPLYV := 5
-const AGITATE_SHIFT := 15
-const TREAT_TALERS := 40
-const TREAT_HONEY := 5
-const TREAT_SHIFT := 25
-const BRIBE_TALERS := 120
-const BRIBE_SHIFT := 45
-const BRIBE_RISK := 0.25
-const PROMISE_SHIFT := 35
-const KUREN_COOLDOWN_H := 24.0
-const ENVOY_SHIFT := 12
-const NPC_SPEND := 20               # кандидат витрачає на день, щоб схилити курінь
-const NPC_SHIFT := 10
-const ENDORSE_VPLYV := 10
-const DEAL_MIN_HONOR := 25.0
-const CANDIDATE_RANK := 2           # «Знатний товариш»
-const KOSH_VPLYV := 40
-const TREASURY_TAKE := 150
-const TREASURY_RISK := 0.35
+var YEAR_H := 4 * 168.0           # рік гри = 4 сезони = 4 тижні
+var ELECTION_WARN_H := 168.0      # попередження за тиждень
+var CAMPAIGN_H := 14 * 24.0       # висування й кампанія — останні два тижні циклу
+var AGITATE_VPLYV := 5
+var AGITATE_SHIFT := 15
+var TREAT_TALERS := 40
+var TREAT_HONEY := 5
+var TREAT_SHIFT := 25
+var BRIBE_TALERS := 120
+var BRIBE_SHIFT := 45
+var BRIBE_RISK := 0.25
+var PROMISE_SHIFT := 35
+var KUREN_COOLDOWN_H := 24.0
+var ENVOY_SHIFT := 12
+var NPC_SPEND := 20               # кандидат витрачає на день, щоб схилити курінь
+var NPC_SHIFT := 10
+var ENDORSE_VPLYV := 10
+var DEAL_MIN_HONOR := 25.0
+var CANDIDATE_RANK := 2           # «Знатний товариш»
+var KOSH_VPLYV := 40
+var TREASURY_TAKE := 150
+var TREASURY_RISK := 0.35
 const POSTS := ["kosh", "suddia", "pysar", "osavul", "skarb", "oboz"]
-const BRIBE_SHARE := 0.06           # хабар: частка вартості товару, талерами одразу
-const BRIBE_CAUGHT := 0.3
-const DETOUR_EXTRA := 0.25          # обхід: на скільки довша дорога
-const DETOUR_BANDITS := 0.3
-const SALT_PER_TARANYA := 0.25
+var BRIBE_SHARE := 0.06           # хабар: частка вартості товару, талерами одразу
+var BRIBE_CAUGHT := 0.3
+var DETOUR_EXTRA := 0.25          # обхід: на скільки довша дорога
+var DETOUR_BANDITS := 0.3
+var SALT_PER_TARANYA := 0.25
 # Пари
-const WEDDING_TALERS := 30
-const WEDDING_HONEY := 10
-const WEDDING_LAD := 15.0
-const SVATY_TALERS := 60            # посватати дівчину з округи: вона приходить на хутір
-const COUPLE_LAD := 2.0             # кожна пара вдома піднімає звичний лад
-const COUPLE_LAD_MAX := 8.0
-const MISSING_MULT := 0.9           # чекає чоловіка чи дружину з дороги
-const GRIEF_H := 48.0
-const GRIEF_MULT := 0.6
-const GRIEF_LAD := 8.0
-const FEMALE_HIRE_CHANCE := 0.4      # тараня з сіллю: на кожну рибу чверть солі — і вдвічі більше припасів
+var WEDDING_TALERS := 30
+var WEDDING_HONEY := 10
+var WEDDING_LAD := 15.0
+var SVATY_TALERS := 60            # посватати дівчину з округи: вона приходить на хутір
+var COUPLE_LAD := 2.0             # кожна пара вдома піднімає звичний лад
+var COUPLE_LAD_MAX := 8.0
+var MISSING_MULT := 0.9           # чекає чоловіка чи дружину з дороги
+var GRIEF_H := 48.0
+var GRIEF_MULT := 0.6
+var GRIEF_LAD := 8.0
+var FEMALE_HIRE_CHANCE := 0.4      # тараня з сіллю: на кожну рибу чверть солі — і вдвічі більше припасів
 ## Раціон: кухня з кухарем годує всіх, скільки б людей не було. Рецепт вирішує, що з комори
 ## йде в казан і який бонус дає ситий хутір. Кращі страви відкриває рівень кухні.
-const RECIPES := {
-	"yushka":   {"name": "Юшка", "in": {"fish": 1.0}, "out": 1.0, "work": 0.0, "lad": 0, "level": 1, "desc": "риба. Ситно, без бонусу"},
-	"khlib":    {"name": "Хліб", "in": {"grain": 1.0}, "out": 1.25, "work": 0.05, "lad": 0, "level": 1, "desc": "зерно. Робота +5%"},
-	"kulish":   {"name": "Куліш", "in": {"fish": 0.5, "grain": 0.5}, "out": 1.4, "work": 0.10, "lad": 5, "level": 1, "desc": "риба й зерно. Робота +10%, лад +5"},
-	"korzhi":   {"name": "Медові коржі", "in": {"grain": 0.6, "honey": 0.4}, "out": 1.5, "work": 0.15, "lad": 8, "level": 2, "desc": "зерно й мед. Робота +15%, лад +8"},
-	"vecheria": {"name": "Святкова вечеря", "in": {"fish": 0.4, "grain": 0.4, "honey": 0.3}, "out": 1.6, "work": 0.20, "lad": 12, "level": 3, "desc": "риба, зерно й мед. Робота +20%, лад +12"},
-}
-const KITCHEN_BUFFER_H := 6.0
+var RECIPES: Dictionary = {}   # data/recipes.json
+var KITCHEN_BUFFER_H := 6.0
 # Характерник: міняє клітинку землі за ніч. Ціна росте плавно з кожним разом.
-const KHAR_COSTS := [5, 15, 30, 50, 80, 120]
-const KHAR_STEP_AFTER := 50
-const CLEAR_COST := 40              # корчувати ліс своїми силами: талери й доба часу
-const CLEAR_H := 24.0
-const CLEAR_MAX := 2                # скільки ділянок корчують одночасно
+var KHAR_COSTS := [5, 15, 30, 50, 80, 120]
+var KHAR_STEP_AFTER := 50
+var CLEAR_COST := 40              # корчувати ліс своїми силами: талери й доба часу
+var CLEAR_H := 24.0
+var CLEAR_MAX := 2                # скільки ділянок корчують одночасно
 const TERRAIN_NAMES := {".": "трава", "w": "вода", "p": "рілля", "t": "ліс"}
 const TERRAFORM := {"t": ["."], ".": ["p", "w", "t"], "p": [".", "w"], "w": ["."]}
 const TERRAFORM_VERB := {".": "Розчистити під траву", "p": "Розорати на ріллю", "w": "Викопати ставок", "t": "Виростити ліс"}
-const CLEAR_WOOD := 15              # корчування дає дерево
-const KHAR_CLEAR_WOOD := 10
-const FOREST_FULL := 6              # стільки клітинок лісу навколо лісопилки — повна швидкість       # кухня тримає харчу на стільки годин наперед, не більше
+var CLEAR_WOOD := 15              # корчування дає дерево
+var KHAR_CLEAR_WOOD := 10
+var FOREST_FULL := 6              # стільки клітинок лісу навколо лісопилки — повна швидкість       # кухня тримає харчу на стільки годин наперед, не більше
 const ZAHOT_MODES := {"off": "Не сушити", "taranya": "Тараня (з риби)", "sukhari": "Сухарі (із зерна)", "both": "Тараня й сухарі"}
-const RAW_EAT_LAD_H := 1.0          # якщо харчу нема, їдять сировину сухом'ятку: лад падає, але повільно
-const LEVEL_MULT := [1.0, 1.3, 1.7]
-const READY_CAP_HOURS := 4.0        # скільки годин виробництва вміщає будівля, поки не зберуть
-const FOOD_PER_PERSON_H := 1.0
-const WAGE_PER_DAY := 2.0           # платня наймита
-const LAD_BASE := 60.0
-const LAD_RECOVERY_H := 0.5
-const HUNGER_LAD_H := 3.0
-const UNPAID_LAD_H := 1.0
-const OFFLINE_CAP_H := 12.0
-const HIRE_COST := 20
-const KOZAK_COST := 60
-const MARKET_REFRESH_H := 6.0
-const SKIP_MIN_PER_CHERVINETS := 10.0
-const FILL_CHERV_PER_H := 2.0
-const REROLL_COST := 2               # покликати на ярмарку інших охочих       # наповнити будівлю одразу: червінці за годину виробництва
-const FEAST_COST_TALERS := 30
-const FEAST_COST_HONEY := 10
-const FEAST_LAD := 20.0
-const FEAST_COOLDOWN_H := 12.0
-const DONATE := {"talers": [50, 5], "powder": [5, 4], "honey": [5, 3]}   # [кількість, вплив]
+var RAW_EAT_LAD_H := 1.0          # якщо харчу нема, їдять сировину сухом'ятку: лад падає, але повільно
+var LEVEL_MULT := [1.0, 1.3, 1.7]
+var READY_CAP_HOURS := 4.0        # скільки годин виробництва вміщає будівля, поки не зберуть
+var FOOD_PER_PERSON_H := 1.0
+var WAGE_PER_DAY := 2.0           # платня наймита
+var LAD_BASE := 60.0
+var LAD_RECOVERY_H := 0.5
+var HUNGER_LAD_H := 3.0
+var UNPAID_LAD_H := 1.0
+var OFFLINE_CAP_H := 12.0
+var HIRE_COST := 20
+var KOZAK_COST := 60
+var MARKET_REFRESH_H := 6.0
+var SKIP_MIN_PER_CHERVINETS := 10.0
+var FILL_CHERV_PER_H := 2.0
+var REROLL_COST := 2               # покликати на ярмарку інших охочих       # наповнити будівлю одразу: червінці за годину виробництва
+var FEAST_COST_TALERS := 30
+var FEAST_COST_HONEY := 10
+var FEAST_LAD := 20.0
+var FEAST_COOLDOWN_H := 12.0
+var DONATE := {"talers": [50, 5], "powder": [5, 4], "honey": [5, 3]}   # [кількість, вплив]
 const SAVE_PATH := "user://khutir_save.json"
-const SHIFT_H := 4.0                # довжина зміни (повинності)
-const FATIGUE := [1.0, 1.0, 1.0, 0.9, 0.8, 0.7]   # за кількістю змін поспіль на одній роботі
-const EVENT_ONLINE_MIN := [20.0, 40.0]  # хвилини РЕАЛЬНОГО часу між подіями під час гри
-const FIRST_EVENT_MIN := 6.0
-const SEASON_H := 168.0             # сезон = тиждень реального часу
+var SHIFT_H := 4.0                # довжина зміни (повинності)
+var FATIGUE := [1.0, 1.0, 1.0, 0.9, 0.8, 0.7]   # за кількістю змін поспіль на одній роботі
+var EVENT_ONLINE_MIN := [20.0, 40.0]  # хвилини РЕАЛЬНОГО часу між подіями під час гри
+var FIRST_EVENT_MIN := 6.0
+var SEASON_H := 168.0             # сезон = тиждень реального часу
 const SEASON_NAMES := ["Весна", "Літо", "Осінь", "Зима"]
-const YIELD := {"good": {"name": "врожайний", "mult": 1.3, "w": 1.0},
+var YIELD := {"good": {"name": "врожайний", "mult": 1.3, "w": 1.0},
 	"normal": {"name": "звичайний", "mult": 1.0, "w": 2.0},
 	"bad": {"name": "неврожайний", "mult": 0.7, "w": 1.0}}
-const WINTER_MULT := 0.6            # взимку поле, пасіка й кошара дають менше, і це відомо наперед
-const REVEAL_H := 24.0              # без ворожки врожайність видно після першої доби сезону
-const WAR_TALERS_PER := 150
-const WAR_VPLYV_PER := 6
+var WINTER_MULT := 0.6            # взимку поле, пасіка й кошара дають менше, і це відомо наперед
+var REVEAL_H := 24.0              # без ворожки врожайність видно після першої доби сезону
+var WAR_TALERS_PER := 150
+var WAR_VPLYV_PER := 6
 
 # --- Дані ---
 var RES: Dictionary = {}
@@ -208,6 +203,9 @@ func _ready() -> void:
 	GOALS = _load_json("res://data/goals.json")
 	MOODS = _load_json("res://data/moods.json")
 	DEEDS = _load_json("res://data/deeds.json")
+	RECIPES = _load_json("res://data/recipes.json")
+	load_balance()
+	BattleSim.load_data(_load_json("res://data/battle.json"))
 	var t: Dictionary = _load_json("res://data/terrain.json")
 	TERRAIN = t["rows"]
 	CELL = int(t["cell"])
@@ -217,11 +215,20 @@ func _ready() -> void:
 
 
 func _load_json(path: String) -> Variant:
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		push_error("Не вдалося відкрити " + path)
-		return {}
-	return JSON.parse_string(f.get_as_text())
+	return DataUtil.load_json(path)
+
+
+## Числа балансу з data/balance.json поверх запасних значень у коді.
+## Повертає назви, яких гра не знає (друкарські помилки в JSON) — їх ловить тест.
+func load_balance(path := "res://data/balance.json") -> Array:
+	var unknown: Array = []
+	var flat := DataUtil.flatten(_load_json(path))
+	for k in flat:
+		if k in self:
+			set(k, DataUtil.like(get(k), flat[k]))
+		else:
+			unknown.append(k)
+	return unknown
 
 
 func _notification(what: int) -> void:

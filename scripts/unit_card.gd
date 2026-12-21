@@ -2,6 +2,7 @@ extends Button
 ## Картка ватаги внизу екрана бою, як у Shogun: портрет у кольорах ватаги, номер, ім'я отамана,
 ## скільки бійців, смужка духу, патрони й значки режимів (рукопашна, стрільба вимкнена, стоїть).
 
+const BattleSim = preload("res://scripts/battle.gd")
 const CARDS := preload("res://assets/battle/cards.png")
 const TINT_SHADER := """
 shader_type canvas_item;
@@ -68,7 +69,7 @@ func refresh() -> void:
 		_deco.queue_redraw()
 	var sq = sim.squad_by_id(sq_id)
 	modulate = Color(1, 1, 1) if sim.active(sq) else Color(0.55, 0.5, 0.45, 0.8)
-	var ut: String = "Гармата" if sq["gun"] else String(sim.UTYPES.get(sq["utype"], {"name": ""})["name"])
+	var ut: String = "Гармата" if sq["gun"] else String(BattleSim.UTYPES.get(sq["utype"], {"name": ""})["name"])
 	var fl: String = sim.fatigue_label(sq)
 	tooltip_text = "%d · %s — %s\nБійців %d/%d, зарядів %d, дух %d%s" % [number, sq["name"], ut, sim.live_men(sq).size(),
 		sq["men"].size(), sim.ammo(sq), maxi(0, int(sq["morale"])), (", " + fl) if fl != "" else ""]
@@ -94,7 +95,7 @@ func _draw_deco() -> void:
 	_deco.draw_string_outline(font, Vector2(4, 13), str(number), HORIZONTAL_ALIGNMENT_LEFT, 14, 12, 3, outline)
 	_deco.draw_string(font, Vector2(4, 13), str(number), HORIZONTAL_ALIGNMENT_LEFT, 14, 12, Color("#fff4cc"))
 	# тип — крихітний ярлик угорі праворуч
-	var tag := "ГАР" if sq["gun"] else String(sim.UTYPES.get(sq["utype"], {"short": ""})["short"])
+	var tag := "ГАР" if sq["gun"] else String(BattleSim.UTYPES.get(sq["utype"], {"short": ""})["short"])
 	_deco.draw_string_outline(font, Vector2(w - 30, 12), tag, HORIZONTAL_ALIGNMENT_RIGHT, 27, 9, 3, outline)
 	_deco.draw_string(font, Vector2(w - 30, 12), tag, HORIZONTAL_ALIGNMENT_RIGHT, 27, 9, Color("#f2e6b0"))
 	# низ: бійці, дух, втома
