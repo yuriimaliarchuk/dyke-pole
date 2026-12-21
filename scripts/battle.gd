@@ -65,7 +65,8 @@ func _squad(side: int, name: String, kind: String, center: Vector2, face: Vector
 
 
 ## party: люди загону (кожен — отаман ватаги).
-func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool) -> void:
+## enemy_n ≥ 0 — точна кількість ворожих ватаг (для тренувального бою), інакше — за силою загону.
+func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool, enemy_n := -1) -> void:
 	enemy = enemy_kind if ENEMIES.has(enemy_kind) else "zaloha"
 	tactic = tac if TACTICS.has(tac) else "lob"
 	osavul = has_osavul
@@ -116,6 +117,8 @@ func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool) -> v
 	var e: Dictionary = ENEMIES[enemy]
 	var ud: Dictionary = UNIT[e["unit"]]
 	var tot := int(round(our_men * float(e["per"])))
+	if enemy_n > 0:
+		tot = enemy_n * int(e["squad"])
 	var ns := maxi(1, int(round(float(tot) / int(e["squad"]))))
 	var ebase := Vector2(600, 300)
 	for i in ns:

@@ -191,17 +191,10 @@ func _squad_at(w: Vector2) -> Variant:
 	return best
 
 
-## Кнопки миші як у Total War: ліва вибирає, права наказує. swap_mouse міняє їх місцями.
-func _btns() -> Array:
-	var swap: bool = G.flags.get("swap_mouse", false)
-	return [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_LEFT] if swap else [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]
-
-
 func _gui_input(ev: InputEvent) -> void:
 	if sim == null:
 		return
 	if ev is InputEventMouseButton:
-		var b := _btns()
 		var touch: bool = ev.device == InputEvent.DEVICE_ID_EMULATION
 		match ev.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
@@ -224,7 +217,7 @@ func _gui_input(ev: InputEvent) -> void:
 						else:
 							tap(ev.position)
 						_drag_from = Vector2.INF
-				elif ev.button_index == b[0]:
+				elif ev.button_index == MOUSE_BUTTON_LEFT:
 					# вибір: клік або рамка
 					if ev.pressed:
 						_box_from = ev.position
@@ -235,7 +228,7 @@ func _gui_input(ev: InputEvent) -> void:
 						else:
 							_click_select(ev.position, ev.shift_pressed or ev.ctrl_pressed or ev.meta_pressed)
 						_box_from = Vector2.INF
-				elif ev.button_index == b[1]:
+				elif ev.button_index == MOUSE_BUTTON_RIGHT:
 					# наказ: клік — іти/атакувати (подвійний — бігом), протягнути — вишикувати лінію
 					if ev.pressed:
 						_drag_from = ev.position

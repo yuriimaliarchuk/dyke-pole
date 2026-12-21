@@ -62,7 +62,7 @@ var _battle_status: Label
 var _battle_log: Label
 var _battle_cards := {}
 var _battle_hint: Label
-var _battle_btns_swap: Button
+
 var _scrolls: Array = []          # прокрутки, які можна тягнути мишею
 var _drag_scroll: ScrollContainer
 var _drag_from := Vector2.ZERO
@@ -799,6 +799,123 @@ func _set_tab(t: String) -> void:
 	_refresh()
 
 
+# ================= Набір для тренувального бою =================
+
+var _test_ui: Control = null
+var _test_tac := "lob"
+
+
+func _test_setup_open() -> void:
+	if _test_ui != null:
+		_test_ui.queue_free()
+	_test_ui = Control.new()
+	_test_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_test_ui.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_test_ui)
+	var shade := ColorRect.new()
+	shade.color = Color(0.05, 0.03, 0.01, 0.7)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_test_ui.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _style(C_PANEL, C_GOLD, 12, 26, 18, 2))
+	panel.position = Vector2(140, 40)
+	panel.custom_minimum_size = Vector2(1000, 0)
+	_test_ui.add_child(panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	panel.add_child(v)
+	v.add_child(_title("Тренувальний бій — набір", 26))
+	var setup: Dictionary = G.dev_setup
+	var units: Array = setup["units"]
+	var cnt := {}
+	var men := 0
+	for u in units:
+		var key: String = u["kind"] + "/" + u["trait"]
+		cnt[key] = int(cnt.get(key, 0)) + 1
+		men += BattleSim.SQUAD_SIZE.get(u["kind"], 30)
+	v.add_child(_label("Наші ватаги: %d, бійців: %d (господар і козак — по 40, наймит — 30). Додай або прибери:" % [units.size(), men], 18, C_MUTED))
+	var g := GridContainer.new()
+	g.columns = 3
+	g.add_theme_constant_override("h_separation", 12)
+	g.add_theme_constant_override("v_separation", 8)
+	v.add_child(g)
+	for d in G.DEV_UNITS:
+		var kind: String = d[0]
+		var tr: String = d[1]
+		var key: String = kind + "/" + tr
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		var minus := _button("−", func():
+			for i in range(units.size() - 1, -1, -1):
+				if units[i]["kind"] == kind and units[i]["trait"] == tr:
+					units.remove_at(i)
+					break
+			_test_setup_open(), int(cnt.get(key, 0)) == 0)
+		minus.custom_minimum_size = Vector2(44, 44)
+		row.add_child(minus)
+		var lb := _label("%s: %d" % [d[2], int(cnt.get(key, 0))], 18, C_TEXT, false)
+		lb.custom_minimum_size = Vector2(200, 0)
+		lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		row.add_child(lb)
+		var full: bool = units.size() >= 9 or (kind == "hero" and int(cnt.get(key, 0)) >= 1)
+		var plus := _button("+", func():
+			units.append({"kind": kind, "trait": tr})
+			_test_setup_open(), full)
+		plus.custom_minimum_size = Vector2(44, 44)
+		row.add_child(plus)
+		g.add_child(row)
+	var en := HBoxContainer.new()
+	en.add_theme_constant_override("separation", 8)
+	en.add_child(_label("Ворог — турецька залога, ватаг по 40 яничарів:", 18, C_MUTED, false))
+	var em := _button("−", func():
+		setup["enemy_n"] = maxi(1, int(setup["enemy_n"]) - 1)
+		_test_setup_open(), int(setup["enemy_n"]) <= 1)
+	em.custom_minimum_size = Vector2(44, 44)
+	en.add_child(em)
+	en.add_child(_label("%d  (%d бійців)" % [int(setup["enemy_n"]), int(setup["enemy_n"]) * 40], 20, C_TEXT, false))
+	var ep := _button("+", func():
+		setup["enemy_n"] = mini(12, int(setup["enemy_n"]) + 1)
+		_test_setup_open(), int(setup["enemy_n"]) >= 12)
+	ep.custom_minimum_size = Vector2(44, 44)
+	en.add_child(ep)
+	v.add_child(en)
+	v.add_child(_label("Тактика:", 18, C_MUTED))
+	var tr_row := HBoxContainer.new()
+	tr_row.add_theme_constant_override("separation", 8)
+	for tac in BattleSim.TACTICS:
+		var tt: String = tac
+		var tb := _button(BattleSim.TACTICS[tac]["name"], func():
+			_test_tac = tt
+			_test_setup_open())
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if tac == _test_tac:
+			tb.add_theme_color_override("font_color", C_GOLD)
+			tb.text = "▶ " + tb.text
+		tr_row.add_child(tb)
+	var os := _button(("✓ " if setup["osavul"] else "") + "Осавул (менше поранених)", func():
+		setup["osavul"] = not setup["osavul"]
+		_test_setup_open())
+	os.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tr_row.add_child(os)
+	v.add_child(tr_row)
+	var go := HBoxContainer.new()
+	go.add_theme_constant_override("separation", 12)
+	var cancel := _button("Скасувати", func():
+		_test_ui.queue_free()
+		_test_ui = null
+		_next_popup())
+	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	go.add_child(cancel)
+	var start := _button("До бою!", func():
+		_test_ui.queue_free()
+		_test_ui = null
+		_open_battle(-1, _test_tac, "zaloha"), units.is_empty())
+	start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	start.add_theme_color_override("font_color", C_GOLD)
+	go.add_child(start)
+	v.add_child(go)
+
+
 # ================= Меню «Тест» =================
 
 var _dev: Control = null
@@ -915,7 +1032,7 @@ func _open_dev() -> void:
 	var wexp = G.dev_war_expedition()
 	sec.call("Бої (тренувальний бій — люди з хутора, без наслідків)", [
 		# _dev_go("Бій: роз'їзд", func(): _show_battle_choice(-1, "rozizd"), G.dev_battle_party().is_empty()),
-		_dev_go("Бій: залога", func(): _show_battle_choice(-1, "zaloha"), G.dev_battle_party().is_empty()),
+		_dev_go("Тренувальний бій…", func(): _test_setup_open()),
 		# _dev_go("Бій: чамбул", func(): _show_battle_choice(-1, "chambul"), G.dev_battle_party().is_empty()),
 		_dev_go("Бій у поході зараз", func(): G.dev_battle_now(), wexp == null),
 		_dev_go("Завершити походи", func(): G.dev_finish_expeditions(), G.expeditions.is_empty()),
@@ -1929,7 +2046,7 @@ func _hide_dialog() -> void:
 
 
 func _next_popup() -> void:
-	if dlg.visible or G.popups.is_empty() or _battle_ui != null or _dev != null:
+	if dlg.visible or G.popups.is_empty() or _battle_ui != null or _dev != null or _test_ui != null:
 		return
 	var p: Dictionary = G.popups.pop_front()
 	match p["type"]:
@@ -2029,14 +2146,6 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	head.add_child(_battle_log)
 	_battle_status = _label("", 20, C_TEXT, false)
 	head.add_child(_battle_status)
-	var swap := _button("", func():
-		G.flags["swap_mouse"] = not G.flags.get("swap_mouse", false)
-		_update_battle_ui())
-	swap.custom_minimum_size = Vector2(0, 36)
-	swap.add_theme_font_size_override("font_size", 15)
-	swap.tooltip_text = "Поміняти ролі лівої й правої кнопок миші"
-	head.add_child(swap)
-	_battle_btns_swap = swap
 	var frame := PanelContainer.new()
 	frame.add_theme_stylebox_override("panel", _style(Color("#bda86e"), Color("#7a5a30"), 8, 0, 0, 3))
 	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2109,11 +2218,7 @@ func _update_battle_ui() -> void:
 	if _battle_ui == null or _battle_view == null:
 		return
 	var b = _battle_view.sim
-	var sw: bool = G.flags.get("swap_mouse", false)
-	var sel_b := "ПКМ" if sw else "ЛКМ"
-	var ord_b := "ЛКМ" if sw else "ПКМ"
-	_battle_btns_swap.text = "Миша: навпаки" if sw else "Миша: як у TW"
-	_battle_hint.text = "%s — вибрати (Shift — додати, рамка — кількох, 1–5, Ctrl+A). %s — іти / атакувати, двічі — бігом, протягнути — лінія. Колесо — наближення, середня / WASD — рух, пробіл — пауза." % [sel_b, ord_b]
+	_battle_hint.text = "ЛКМ — вибрати (Shift — додати, рамка — кількох, 1–9, Ctrl+A). ПКМ — іти / атакувати, двічі — бігом, протягнути — лінія. Колесо — наближення, середня / WASD — рух, пробіл — пауза."
 	_battle_status.text = "Наші %d/%d · Вороги %d/%d" % [b.alive(0).size(), b.total(0), b.alive(1).size(), b.total(1)]
 	_battle_log.text = b.log[-1] if not b.log.is_empty() else "Ворог на виду."
 	for id in _battle_cards:

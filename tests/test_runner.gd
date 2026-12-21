@@ -768,4 +768,4 @@ func _dev_tests() -> void:
 	var tb = G.dev_battle("zaloha", "zasidka")
 	var n_before := G.people.size()
 	tb.run_auto()
-	_check(tb.done and G.people.size() == n_before and tb.our_squads().size() == G.dev_battle_party().size(), "тренувальний бій без наслідків, ватаг %d" % tb.our_squads().size())
+	_check(tb.done and G.people.size() == n_before and tb.our_squads().size() == G.dev_setup["units"].size() and tb.enemy_squads().size() == int(G.dev_setup["enemy_n"]), "тренувальний бій за набором: наших %d, ворожих %d, без наслідків" % [tb.our_squads().size(), tb.enemy_squads().size()])

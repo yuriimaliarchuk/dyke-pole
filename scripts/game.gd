@@ -506,9 +506,36 @@ func dev_battle_party() -> Array:
 	return out.slice(0, 5)
 
 
+## Набір для тренувального бою: [{"kind", "trait"}] і кількість ворожих ватаг. Порожній — люди з хутора.
+var dev_setup := {"units": [{"kind": "hero", "trait": ""}, {"kind": "kozak", "trait": ""}, {"kind": "kozak", "trait": "voiak"}, {"kind": "naimyt", "trait": ""}],
+	"enemy_n": 4, "osavul": false}
+
+const DEV_UNITS := [
+	["hero", "", "Господар"], ["kozak", "", "Козак"], ["kozak", "voiak", "Козак-вояк"],
+	["kozak", "buvalyi", "Козак бувалий"], ["kozak", "spivak", "Козак-співак"], ["naimyt", "", "Наймит"],
+]
+
+
+func dev_party() -> Array:
+	var out: Array = []
+	var i := 0
+	for u in dev_setup["units"]:
+		var p := make_person(u["kind"], "m")
+		p["traits"] = [] if u["trait"] == "" else [u["trait"]]
+		p["id"] = -100 - i
+		if u["kind"] == "hero":
+			p["name"] = "Ти"
+		out.append(p)
+		i += 1
+	return out
+
+
 func dev_battle(enemy: String, tac: String) -> Variant:
 	var b = BattleSim.new()
-	b.setup(dev_battle_party(), enemy, tac, war_death_mult() < 1.0)
+	if dev_setup["units"].is_empty():
+		b.setup(dev_battle_party(), enemy, tac, war_death_mult() < 1.0)
+	else:
+		b.setup(dev_party(), enemy, tac, bool(dev_setup["osavul"]), int(dev_setup["enemy_n"]))
 	return b
 
 
