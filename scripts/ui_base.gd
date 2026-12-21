@@ -206,11 +206,20 @@ func _hook(b: BaseButton, cb: Callable) -> void:
 	b.pressed.connect(cb)
 
 
+## Кольори тексту мають ролі в темі (ui/theme.tres): звичайний, Hint, Bad, Good, Accent, Note, Ink.
+## Мітка з таким кольором отримує варіацію теми — тож колір міняється в темі для всієї гри.
+const TEXT_ROLES := {"b3a17e": "Hint", "e88b6c": "Bad", "a9d08e": "Good", "e0b25a": "Accent", "d9c189": "Note", "3a2914": "Ink"}
+
+
 func _label(text: String, fsize := 22, col := C_TEXT, wrap := true) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", fsize)
-	l.add_theme_color_override("font_color", col)
+	var role: String = TEXT_ROLES.get(col.to_html(false), "")
+	if role != "":
+		l.theme_type_variation = role
+	elif col != C_TEXT:
+		l.add_theme_color_override("font_color", col)
 	if wrap:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -219,7 +228,10 @@ func _label(text: String, fsize := 22, col := C_TEXT, wrap := true) -> Label:
 
 func _title(text: String, fsize := 32, col := C_GOLD) -> Label:
 	var l := _label(text, fsize, col)
-	l.add_theme_font_override("font", serif_bold)
+	if col == C_GOLD:
+		l.theme_type_variation = "Title"   # шрифт і колір заголовків — у темі
+	else:
+		l.add_theme_font_override("font", serif_bold)
 	return l
 
 
