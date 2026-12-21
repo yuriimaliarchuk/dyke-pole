@@ -188,34 +188,6 @@ func _style(bg: Color, border := Color.TRANSPARENT, radius := 10, ph := 16, pv :
 	return s
 
 
-func _make_theme() -> Theme:
-	var th := Theme.new()
-	th.default_font_size = 24
-	th.set_stylebox("normal", "Button", _style(Color("#4a3a28"), Color("#7a6142")))
-	th.set_stylebox("hover", "Button", _style(Color("#5d4930"), Color("#a07e4c")))
-	th.set_stylebox("pressed", "Button", _style(Color("#6e5536"), C_GOLD))
-	th.set_stylebox("hover_pressed", "Button", _style(Color("#6e5536"), C_GOLD))
-	th.set_stylebox("disabled", "Button", _style(Color("#2c2319"), Color("#3e3224")))
-	th.set_stylebox("focus", "Button", StyleBoxEmpty.new())
-	th.set_color("font_color", "Button", C_TEXT)
-	th.set_color("font_hover_color", "Button", Color("#fff3d6"))
-	th.set_color("font_pressed_color", "Button", Color("#fff3d6"))
-	th.set_color("font_disabled_color", "Button", Color("#6f6250"))
-	th.set_font_size("font_size", "Button", 23)
-	th.set_color("font_color", "Label", C_TEXT)
-	th.set_color("default_color", "RichTextLabel", C_TEXT)
-	var sep := StyleBoxLine.new()
-	sep.color = C_LINE
-	sep.thickness = 2
-	th.set_stylebox("separator", "HSeparator", sep)
-	th.set_constant("separation", "HSeparator", 18)
-	th.set_stylebox("scroll", "VScrollBar", _style(Color("#251d14"), Color.TRANSPARENT, 4, 4, 4))
-	th.set_stylebox("grabber", "VScrollBar", _style(Color("#5c4a33"), Color.TRANSPARENT, 4, 4, 4))
-	th.set_stylebox("grabber_highlight", "VScrollBar", _style(Color("#7a6142"), Color.TRANSPARENT, 4, 4, 4))
-	th.set_stylebox("grabber_pressed", "VScrollBar", _style(Color("#8f7350"), Color.TRANSPARENT, 4, 4, 4))
-	return th
-
-
 # ================= Хелпери =================
 
 func _button(text: String, cb: Callable, disabled := false) -> Button:
@@ -224,9 +196,14 @@ func _button(text: String, cb: Callable, disabled := false) -> Button:
 	b.disabled = disabled
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, 60)
+	_hook(b, cb)
+	return b
+
+
+## Під'єднати дію до кнопки (і клацання). Для кнопок, які лежать у сценах.
+func _hook(b: BaseButton, cb: Callable) -> void:
 	b.pressed.connect(func(): Snd.play("click"))
 	b.pressed.connect(cb)
-	return b
 
 
 func _label(text: String, fsize := 22, col := C_TEXT, wrap := true) -> Label:

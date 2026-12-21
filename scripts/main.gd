@@ -3,12 +3,8 @@ extends "res://scripts/ui_dev.gd"
 
 func _ready() -> void:
 	serif = load("res://fonts/Lora-Variable.ttf")
-	var fv := FontVariation.new()
-	fv.base_font = serif
-	fv.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): 700}
-	serif_bold = fv
-	theme = _make_theme()
-	_build()
+	serif_bold = load("res://ui/serif_bold.tres")
+	_bind()
 	G.changed.connect(_queue_refresh)
 	G.popup_ready.connect(_next_popup)
 	G.log_added.connect(_show_toast)
@@ -57,224 +53,56 @@ func _process(delta: float) -> void:
 
 # ================= Збирання UI =================
 
-func _build() -> void:
-	var bg := ColorRect.new()
-	bg.color = C_BG
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+## Каркас екрана — у scenes/main.tscn (вузли з %-іменами), вигляд — у ui/theme.tres.
+## Тут лише знаходимо вузли й під'єднуємо до них дії.
+func _bind() -> void:
+	top_bar = %TopText
+	speed_btn = %TestButton
+	view_clip = %ViewClip
+	view = %KhutirView
+	map_clip = %MapClip
+	map_view = %MapView
+	panel = %Popup
+	panel_box = %PopupBox
+	chip = %Chip
+	build_fab = %BuildFab
+	sheet = %Sheet
+	sheet_box = %SheetBox
+	toast = %Toast
+	toast_text = %ToastText
+	dim = %Dim
+	dlg = %Dialog
+	dlg_title = %DialogTitle
+	dlg_close = %DialogClose
+	dlg_scroll = %DialogScroll
+	dlg_inner = %DialogInner
+	dlg_text = %DialogText
+	dlg_buttons = %DialogButtons
+	_scrolls.append_array([%PopupScroll, %SheetScroll, dlg_scroll])
 
-	# Верхня панель
-	var top := PanelContainer.new()
-	top.position = Vector2.ZERO
-	top.size = Vector2(W, TOP_H)
-	var ts := _style(Color("#1c150e"), Color.TRANSPARENT, 0, 18, 8)
-	ts.content_margin_right = 220
-	ts.border_width_bottom = 2
-	ts.border_color = C_LINE
-	top.add_theme_stylebox_override("panel", ts)
-	add_child(top)
-	top_bar = RichTextLabel.new()
-	top_bar.bbcode_enabled = true
-	top_bar.scroll_active = false
-	top_bar.add_theme_font_size_override("normal_font_size", 19)
-	top_bar.add_theme_font_size_override("bold_font_size", 22)
-	top_bar.add_theme_font_override("bold_font", serif_bold)
-	top.add_child(top_bar)
-	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.mouse_filter = Control.MOUSE_FILTER_STOP
-	top.gui_input.connect(func(ev):
+	%TopBar.gui_input.connect(func(ev):
 		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT and not ev.pressed and not dlg.visible:
 			_show_storage())
-	speed_btn = _button("Тест", _toggle_dev)
-	speed_btn.position = Vector2(W - 150, 14)
-	speed_btn.size = Vector2(126, 44)
-	speed_btn.custom_minimum_size = Vector2(126, 44)
-	speed_btn.add_theme_font_size_override("font_size", 18)
-	speed_btn.tooltip_text = "Меню для тестів: швидкість, гроші, бої, події"
-	add_child(speed_btn)
 	speed_btn.visible = DEBUG_UI
-
-	# Хутір
-	view_clip = Control.new()
-	view_clip.position = Vector2(0, TOP_H)
-	view_clip.size = Vector2(VIEW_W, AREA_H)
-	view_clip.clip_contents = true
-	add_child(view_clip)
-	view = KhutirView.new()
+	_hook(speed_btn, _toggle_dev)
 	view.font = serif_bold
-	view.position = Vector2.ZERO
-	view_clip.add_child(view)
 	view.building_tapped.connect(func(_id): _queue_refresh())
 	view.cell_tapped.connect(func(_c): _queue_refresh())
-
-	# Мапа Запоріжжя
-	map_clip = Control.new()
-	map_clip.position = Vector2(0, TOP_H)
-	map_clip.size = Vector2(VIEW_W, AREA_H)
-	map_clip.clip_contents = true
-	map_clip.visible = false
-	add_child(map_clip)
-	map_view = MapView.new()
 	map_view.font = serif_bold
-	map_clip.add_child(map_view)
 	map_view.place_tapped.connect(func(_id): _queue_refresh())
-
-	# Спливне вікно праворуч: з'являється лише коли вибрано будівлю, клітинку, місце на мапі чи будуємо
-	var pnl := PanelContainer.new()
-	panel = pnl
-	pnl.position = Vector2(W - POP_W - 12, TOP_H + 12)
-	pnl.size = Vector2(POP_W, 200)
-	var ps := _style(Color(C_PANEL, 0.96), C_LINE, 14, 18, 14, 2)
-	ps.shadow_color = Color(0, 0, 0, 0.45)
-	ps.shadow_size = 10
-	pnl.add_theme_stylebox_override("panel", ps)
-	add_child(pnl)
-	var pscroll := ScrollContainer.new()
-	pscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scrolls.append(pscroll)
-	pnl.add_child(pscroll)
-	panel_box = VBoxContainer.new()
-	panel_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel_box.add_theme_constant_override("separation", 10)
-	pscroll.add_child(panel_box)
-
-	# Плашка поточного завдання (хутір) і звання (мапа) — внизу ліворуч, не закриває поле
-	chip = _button("", _on_chip)
-	chip.add_theme_font_size_override("font_size", 18)
-	chip.add_theme_stylebox_override("normal", _style(Color(C_PANEL, 0.88), C_LINE, 22, 16, 8, 2))
-	chip.add_theme_stylebox_override("hover", _style(Color(C_PANEL, 0.96), C_GOLD, 22, 16, 8, 2))
-	chip.add_theme_stylebox_override("pressed", _style(Color(C_PANEL, 0.96), C_GOLD, 22, 16, 8, 2))
-	chip.clip_text = true
-	add_child(chip)
-
-	# Плаваюча кнопка «Будувати» над хутором
-	build_fab = _button("+ Будувати", _open_build_menu)
-	build_fab.custom_minimum_size = Vector2(200, 64)
-	build_fab.size = Vector2(200, 64)
-	build_fab.add_theme_font_override("font", serif_bold)
-	build_fab.add_theme_font_size_override("font_size", 24)
-	build_fab.add_theme_stylebox_override("normal", _style(Color("#6e4a22"), C_GOLD, 32, 18, 10, 3))
-	build_fab.add_theme_stylebox_override("hover", _style(Color("#80582a"), C_GOLD, 32, 18, 10, 3))
-	build_fab.add_theme_stylebox_override("pressed", _style(Color("#5a3c1a"), C_GOLD, 32, 18, 10, 3))
-	add_child(build_fab)
-
-	# Аркуш вкладок (поверх хутора і панелі)
-	sheet = PanelContainer.new()
-	sheet.position = Vector2(0, TOP_H)
-	sheet.size = Vector2(W, AREA_H)
-	sheet.add_theme_stylebox_override("panel", _style(C_PANEL, Color.TRANSPARENT, 0, 24, 18))
-	sheet.visible = false
-	add_child(sheet)
-	var sscroll := ScrollContainer.new()
-	sscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scrolls.append(sscroll)
-	sheet.add_child(sscroll)
-	sheet_box = VBoxContainer.new()
-	sheet_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sheet_box.add_theme_constant_override("separation", 12)
-	sscroll.add_child(sheet_box)
-
-	# Навігація
-	var nav := HBoxContainer.new()
-	nav.position = Vector2(0, H - NAV_H)
-	nav.size = Vector2(W, NAV_H)
-	nav.add_theme_constant_override("separation", 0)
-	add_child(nav)
-	for t in [["khutir", "Хутір"], ["people", "Люди"], ["map", "Мапа"], ["goals", "Завдання"]]:
-		var tid: String = t[0]
-		var b := _button(t[1], func(): _set_tab(tid))
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, NAV_H)
-		b.add_theme_font_override("font", serif_bold)
-		b.add_theme_font_size_override("font_size", 22)
-		for st in ["normal", "hover", "pressed", "hover_pressed"]:
-			var s := _style(Color("#1c150e") if st == "normal" else Color("#2a2016"), Color.TRANSPARENT, 0, 4, 4)
-			s.border_width_top = 2
-			s.border_color = C_LINE
-			b.add_theme_stylebox_override(st, s)
-		nav.add_child(b)
+	_hook(chip, _on_chip)
+	_hook(build_fab, _open_build_menu)
+	for b in %Nav.get_children():
+		var tid := String(b.name)
 		nav_buttons[tid] = b
-
-	# Тост: короткі повідомлення поверх хутора
-	toast = PanelContainer.new()
-	toast.add_theme_stylebox_override("panel", _style(Color(0.12, 0.09, 0.05, 0.9), C_LINE, 12, 18, 10))
-	toast.position = Vector2(20, TOP_H + 12)
-	toast.custom_minimum_size = Vector2(VIEW_W - 40, 0)
-	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	toast.visible = false
-	add_child(toast)
-	toast_text = RichTextLabel.new()
-	toast_text.bbcode_enabled = true
-	toast_text.fit_content = true
-	toast_text.scroll_active = false
-	toast_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	toast_text.add_theme_font_size_override("normal_font_size", 22)
-	toast_text.custom_minimum_size = Vector2(VIEW_W - 76, 0)
-	toast.add_child(toast_text)
-
-	# Діалог
-	dim = ColorRect.new()
-	dim.color = Color(0.05, 0.03, 0.01, 0.65)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.mouse_filter = Control.MOUSE_FILTER_STOP
-	dim.visible = false
+		_hook(b, func(): _set_tab(tid))
 	dim.gui_input.connect(func(ev):
 		if _dlg_dismissable and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
 			_hide_dialog()
 			_next_popup())
-	add_child(dim)
-	dlg = PanelContainer.new()
-	var ds := _style(C_PAPER, Color("#7a5a30"), 14, 34, 30, 3)
-	ds.shadow_color = Color(0, 0, 0, 0.5)
-	ds.shadow_size = 24
-	dlg.add_theme_stylebox_override("panel", ds)
-	dlg.custom_minimum_size = Vector2(640, 0)
-	dlg.visible = false
-	add_child(dlg)
-	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 14)
-	dlg.add_child(dv)
-	var head := HBoxContainer.new()
-	dv.add_child(head)
-	dlg_title = Label.new()
-	dlg_title.add_theme_font_override("font", serif_bold)
-	dlg_title.add_theme_font_size_override("font_size", 34)
-	dlg_title.add_theme_color_override("font_color", Color("#4a2e12"))
-	dlg_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	dlg_title.custom_minimum_size = Vector2(500, 0)
-	dlg_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(dlg_title)
-	dlg_close = _button("×", func():
+	_hook(dlg_close, func():
 		_hide_dialog()
 		_next_popup())
-	dlg_close.custom_minimum_size = Vector2(60, 56)
-	dlg_close.add_theme_font_size_override("font_size", 28)
-	dlg_close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	head.add_child(dlg_close)
-	dlg_scroll = ScrollContainer.new()
-	dlg_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scrolls.append(dlg_scroll)
-	dv.add_child(dlg_scroll)
-	dlg_inner = VBoxContainer.new()
-	dlg_inner.add_theme_constant_override("separation", 16)
-	dlg_scroll.add_child(dlg_inner)
-	dlg_text = RichTextLabel.new()
-	dlg_text.bbcode_enabled = true
-	dlg_text.fit_content = true
-	dlg_text.custom_minimum_size = Vector2(572, 0)
-	dlg_text.add_theme_color_override("default_color", Color("#2e2112"))
-	dlg_text.add_theme_font_override("normal_font", serif)
-	dlg_text.add_theme_font_override("bold_font", serif_bold)
-	dlg_text.add_theme_font_override("italics_font", serif)
-	dlg_text.add_theme_font_override("bold_italics_font", serif_bold)
-	dlg_text.add_theme_font_size_override("normal_font_size", 24)
-	dlg_text.add_theme_font_size_override("bold_font_size", 24)
-	dlg_text.add_theme_font_size_override("italics_font_size", 24)
-	dlg_inner.add_child(dlg_text)
-	dlg_buttons = VBoxContainer.new()
-	dlg_buttons.add_theme_constant_override("separation", 10)
-	dlg_inner.add_child(dlg_buttons)
-	move_child(speed_btn, get_child_count() - 1)   # кнопка швидкості завжди зверху, навіть над діалогом
 
 
 # ================= Оновлення =================
