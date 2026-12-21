@@ -60,29 +60,24 @@ Godot 4.4 або новіший → Import → `project.godot` → ▶ (на Mac
 - **20 подій.** Перша з'являється за кілька хвилин гри, далі одна на 20–40 хвилин гри, і ще 1–2 при поверненні після паузи. Приклади: відьма Горпина, татарський роз'їзд, московський офіцер, курган, кобзар, засідки й бранці в походах.
 
 ## Структура
+Докладно — у [docs/architecture.md](docs/architecture.md).
 ```
-data/            увесь контент і баланс (JSON)
-  buildings.json   будівлі: розмір на сітці, місцевість, ліміти за званням, рівні, вартість, слоти
-  terrain.json     сітка землі: трава, вода, рілля, ліс
-  resources.json   ресурси і ціни (ярмарок / Крим)
-  traits.json      риси людей
-  moods.json       настрої зміни
-  deeds.json       великі справи
-  events.json      події (where: khutir | trade | war)
-  goals.json       ланцюжок завдань і репліки Сірка
-  places.json      місця й походи
-  ranks.json       звання за впливом
-  names.json       імена й прізвиська
+data/              увесь контент і баланс (JSON) — правиться без коду
+  balance.json       числа балансу хутора, Січі, походів і лиха
+  battle.json        баланс бою: вороги, типи ватаг, гармата
+  recipes.json       страви кухні
+  buildings.json, events.json, goals.json, map.json … будівлі, події, завдання, мапа
 scripts/
-  game.gd          autoload "G": стан, час, баланс (константи вгорі), сейви
-  main.gd          UI: верхня панель, нижній аркуш, вкладки, діалоги
-  khutir_view.gd   вид хутора, бульбашки, тапи
-  battle.gd        симуляція бою ватагами без графіки (накази, тактики, втрати)
-  battle_view.gd   ізометричне поле бою: фігурки, корогви, вози, вибір і накази
-  battle_view_3d.gd 3D-поле бою (рельєф, камера, спрайти) поверх тієї ж логіки й керування
-assets/khutir/   земля й іконки будівель (генерує tools/gen_khutir.py)
-docs/concept.md  концепція гри
-tests/           test_runner.tscn — прогін логіки без UI
+  game_state.gd … game.gd     логіка (автозавантаження G), розкладена за системами
+  save_migrations.gd          версії сейвів і міграції
+  ui_base.gd … main.gd        екрани
+  battle_state.gd … battle.gd симуляція бою
+  battle_view_core.gd, battle_view.gd, battle_view_3d.gd   показ бою
+  khutir_view.gd, map_view.gd вид хутора й мапи
+assets/            графіка й звуки (генерують tools/gen_*.py)
+docs/              концепція, ідеї, архітектура
+tests/             test_runner.tscn — прогін логіки без UI
+tools/check_code.py  перевірка правил коду (розміри файлів, баланс у даних)
 ```
 
 ## Що перевіряємо на тесті
