@@ -1,7 +1,7 @@
 extends Control
 ## Ізометричне поле бою в дусі Total War.
-## Права кнопка — вибрати ватагу (Shift — додати). Ліва: клік по землі — іти, по ворогу — атакувати,
-## по своїй — вибрати (на телефоні правої кнопки нема); затиснути й протягнути — вишикувати лінію.
+## Як у Total War: ліва вибирає (клік, Shift — додати, рамка), права наказує (по землі — іти, по ворогу —
+## атакувати, подвійний клік — бігом, протягнути — вишикувати лінію). На телефоні все робить тап.
 ## Камера: колесо / щипок на трекпаді — наближення; середня кнопка, два пальці на трекпаді, WASD чи стрілки — рух.
 
 signal finished
@@ -25,8 +25,11 @@ var _ended := false
 var _end_t := 0.0
 var _seen_shots := 0
 var _seen_hits := 0
-var _drag_from := Vector2.INF   # екранна точка, де натиснули ліву
+var _drag_from := Vector2.INF   # де затиснули кнопку наказу (протягування лінії)
 var _drag_to := Vector2.INF
+var _box_from := Vector2.INF    # де затиснули кнопку вибору (рамка)
+var _box_to := Vector2.INF
+var _run_next := false
 var _pan_from := Vector2.INF
 var _touches := {}
 
@@ -188,10 +191,18 @@ func _squad_at(w: Vector2) -> Variant:
 	return best
 
 
+## Кнопки миші як у Total War: ліва вибирає, права наказує. swap_mouse міняє їх місцями.
+func _btns() -> Array:
+	var swap: bool = G.flags.get("swap_mouse", false)
+	return [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_LEFT] if swap else [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]
+
+
 func _gui_input(ev: InputEvent) -> void:
 	if sim == null:
 		return
 	if ev is InputEventMouseButton:
+		var b := _btns()
+		var touch: bool = ev.device == InputEvent.DEVICE_ID_EMULATION
 		match ev.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if ev.pressed: _zoom_at(ev.position, 1.12)
@@ -199,27 +210,43 @@ func _gui_input(ev: InputEvent) -> void:
 				if ev.pressed: _zoom_at(ev.position, 1.0 / 1.12)
 			MOUSE_BUTTON_MIDDLE:
 				_pan_from = ev.position if ev.pressed else Vector2.INF
-			MOUSE_BUTTON_RIGHT:
-				if ev.pressed and not sim.done:
-					var sq = _squad_at(world(ev.position))
-					if sq != null and sq["side"] == 0:
-						if ev.shift_pressed and not int(sq["id"]) in selected:
-							selected.append(int(sq["id"]))
-							selection_changed.emit()
-						else:
-							select_only(int(sq["id"]))
-			MOUSE_BUTTON_LEFT:
+			_:
 				if sim.done or _touches.size() >= 2:
 					pass
-				elif ev.pressed:
-					_drag_from = ev.position
-					_drag_to = ev.position
-				elif _drag_from != Vector2.INF:
-					if _drag_from.distance_to(ev.position) >= DRAG_MIN and not selected.is_empty():
-						form_line(world(_drag_from), world(ev.position))
-					else:
-						tap(ev.position)
-					_drag_from = Vector2.INF
+				elif touch and ev.button_index == MOUSE_BUTTON_LEFT:
+					# телефон: тап по своїй — вибрати, по ворогу — атакувати, по землі — іти; протягнути — лінія
+					if ev.pressed:
+						_drag_from = ev.position
+						_drag_to = ev.position
+					elif _drag_from != Vector2.INF:
+						if _drag_from.distance_to(ev.position) >= DRAG_MIN and not selected.is_empty():
+							form_line(world(_drag_from), world(ev.position))
+						else:
+							tap(ev.position)
+						_drag_from = Vector2.INF
+				elif ev.button_index == b[0]:
+					# вибір: клік або рамка
+					if ev.pressed:
+						_box_from = ev.position
+						_box_to = ev.position
+					elif _box_from != Vector2.INF:
+						if _box_from.distance_to(ev.position) >= DRAG_MIN:
+							_box_select(Rect2(_box_from, Vector2.ZERO).expand(ev.position), ev.shift_pressed or ev.ctrl_pressed or ev.meta_pressed)
+						else:
+							_click_select(ev.position, ev.shift_pressed or ev.ctrl_pressed or ev.meta_pressed)
+						_box_from = Vector2.INF
+				elif ev.button_index == b[1]:
+					# наказ: клік — іти/атакувати (подвійний — бігом), протягнути — вишикувати лінію
+					if ev.pressed:
+						_drag_from = ev.position
+						_drag_to = ev.position
+						_run_next = ev.double_click
+					elif _drag_from != Vector2.INF:
+						if _drag_from.distance_to(ev.position) >= DRAG_MIN and not selected.is_empty():
+							form_line(world(_drag_from), world(ev.position))
+						else:
+							order_at(ev.position, _run_next)
+						_drag_from = Vector2.INF
 		accept_event()
 	elif ev is InputEventMouseMotion:
 		if _pan_from != Vector2.INF:
@@ -227,6 +254,8 @@ func _gui_input(ev: InputEvent) -> void:
 			_pan_from = ev.position
 		elif _drag_from != Vector2.INF:
 			_drag_to = ev.position
+		elif _box_from != Vector2.INF:
+			_box_to = ev.position
 	elif ev is InputEventMagnifyGesture:
 		_zoom_at(ev.position, ev.factor)
 	elif ev is InputEventPanGesture:
@@ -241,15 +270,90 @@ func _gui_input(ev: InputEvent) -> void:
 	elif ev is InputEventScreenDrag and _touches.size() >= 2:
 		var keys := _touches.keys()
 		var a: Vector2 = _touches[keys[0]]
-		var b: Vector2 = _touches[keys[1]]
-		var old_mid := (a + b) / 2.0
-		var old_d := a.distance_to(b)
+		var bb: Vector2 = _touches[keys[1]]
+		var old_mid := (a + bb) / 2.0
+		var old_d := a.distance_to(bb)
 		_touches[ev.index] = ev.position
 		a = _touches[keys[0]]
-		b = _touches[keys[1]]
-		_pan_screen((a + b) / 2.0 - old_mid)
+		bb = _touches[keys[1]]
+		_pan_screen((a + bb) / 2.0 - old_mid)
 		if old_d > 10.0:
-			_zoom_at((a + b) / 2.0, a.distance_to(b) / old_d)
+			_zoom_at((a + bb) / 2.0, a.distance_to(bb) / old_d)
+
+
+## Гарячі клавіші: пробіл — пауза, Ctrl/Cmd+A — усі, 1–9 — ватага за номером.
+func _input(ev: InputEvent) -> void:
+	if sim == null or not is_visible_in_tree() or sim.done:
+		return
+	if ev is InputEventKey and ev.pressed and not ev.echo:
+		if ev.keycode == KEY_SPACE:
+			paused = not paused
+			get_viewport().set_input_as_handled()
+		elif ev.keycode == KEY_A and (ev.ctrl_pressed or ev.meta_pressed):
+			select_all()
+			get_viewport().set_input_as_handled()
+		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9:
+			var ours: Array = sim.our_squads()
+			var i: int = ev.keycode - KEY_1
+			if i < ours.size() and sim.active(ours[i]):
+				if ev.shift_pressed:
+					if not int(ours[i]["id"]) in selected:
+						selected.append(int(ours[i]["id"]))
+						selection_changed.emit()
+				else:
+					select_only(int(ours[i]["id"]))
+			get_viewport().set_input_as_handled()
+
+
+func _click_select(screen: Vector2, add: bool) -> void:
+	var sq = _squad_at(world(screen))
+	if sq != null and sq["side"] == 0:
+		var id := int(sq["id"])
+		if add:
+			if id in selected:
+				selected.erase(id)
+			else:
+				selected.append(id)
+			selection_changed.emit()
+		else:
+			select_only(id)
+	elif not add:
+		selected = []
+		selection_changed.emit()
+
+
+func _box_select(r: Rect2, add: bool) -> void:
+	if not add:
+		selected = []
+	for sq in sim.our_squads():
+		if not sim.active(sq):
+			continue
+		var hit := r.has_point(iso(sq["center"]))
+		if not hit:
+			for m in sim.live_men(sq):
+				if r.has_point(iso(m["pos"])):
+					hit = true
+					break
+		if hit and not int(sq["id"]) in selected:
+			selected.append(int(sq["id"]))
+	selection_changed.emit()
+
+
+## Наказ кліком: по ворогу — атакувати, по землі — іти. run — бігом (подвійний клік).
+func order_at(screen: Vector2, run := false) -> void:
+	if sim.done or selected.is_empty():
+		return
+	var w := world(screen)
+	var sq = _squad_at(w)
+	if sq != null and sq["side"] == 1:
+		for id in selected:
+			sim.order_attack(id, int(sq["id"]))
+			sim.squad_by_id(id)["run"] = run
+		_marks.append({"pos": sq["center"], "t": 0.0, "col": Color("#e04a2a")})
+	else:
+		_move_group(w)
+		for id in selected:
+			sim.squad_by_id(id)["run"] = run
 
 
 ## Клік лівою або тап.
@@ -265,29 +369,33 @@ func tap(screen: Vector2) -> void:
 			sim.order_attack(id, int(sq["id"]))
 		_marks.append({"pos": sq["center"], "t": 0.0, "col": Color("#e04a2a")})
 	elif not selected.is_empty():
-		# кілька ватаг стають рядком, зберігаючи свій порядок
-		var n := selected.size()
-		var mid := Vector2.ZERO
-		for id in selected:
-			mid += sim.squad_by_id(id)["center"]
-		mid /= n
-		var dir := (w - mid).normalized() if w.distance_to(mid) > 1.0 else Vector2(1, -1).normalized()
-		var right := dir.rotated(PI / 2)
-		var ids := _sorted_along(right)
-		var off := 0.0
-		var widths: Array = []
-		for id in ids:
-			widths.append(sim.half_w(sim.squad_by_id(id)) * 2.0 + 14.0)
-		var total := 0.0
-		for wd in widths:
-			total += wd
-		off = -total / 2.0
-		for i in ids.size():
-			var c: Vector2 = w + right * (off + float(widths[i]) / 2.0)
-			sim.order_move(ids[i], c)
-			sim.squad_by_id(ids[i])["dest_face"] = dir
-			off += float(widths[i])
-		_marks.append({"pos": w, "t": 0.0, "col": Color("#f2e6b0")})
+		_move_group(w)
+
+
+## Кілька ватаг стають рядком довкола точки w, зберігаючи свій порядок.
+func _move_group(w: Vector2) -> void:
+	var n := selected.size()
+	var mid := Vector2.ZERO
+	for id in selected:
+		mid += sim.squad_by_id(id)["center"]
+	mid /= n
+	var dir := (w - mid).normalized() if w.distance_to(mid) > 1.0 else Vector2(1, -1).normalized()
+	var right := dir.rotated(PI / 2)
+	var ids := _sorted_along(right)
+	var off := 0.0
+	var widths: Array = []
+	for id in ids:
+		widths.append(sim.half_w(sim.squad_by_id(id)) * 2.0 + 14.0)
+	var total := 0.0
+	for wd in widths:
+		total += wd
+	off = -total / 2.0
+	for i in ids.size():
+		var c: Vector2 = w + right * (off + float(widths[i]) / 2.0)
+		sim.order_move(ids[i], c)
+		sim.squad_by_id(ids[i])["dest_face"] = dir
+		off += float(widths[i])
+	_marks.append({"pos": w, "t": 0.0, "col": Color("#f2e6b0")})
 
 
 ## Вибрані ватаги впорядковані вздовж напряму (щоб не перехрещувались).
@@ -368,6 +476,10 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if _drag_from != Vector2.INF and _drag_from.distance_to(_drag_to) >= DRAG_MIN and not selected.is_empty():
 		draw_line(_drag_from, _drag_to, Color(1, 0.95, 0.6, 0.9), 3.0, true)
+	if _box_from != Vector2.INF and _box_from.distance_to(_box_to) >= DRAG_MIN:
+		var br := Rect2(_box_from, Vector2.ZERO).expand(_box_to)
+		draw_rect(br, Color(1, 0.95, 0.6, 0.12))
+		draw_rect(br, Color(1, 0.95, 0.6, 0.9), false, 1.5)
 	# бійці з глибиною
 	var items: Array = []
 	for sq in sim.squads:
@@ -445,7 +557,7 @@ func _draw_man(sq: Dictionary, m: Dictionary, fs: float) -> void:
 		draw_line(o + Vector2(0, -4), o + Vector2(1 - sw * 0.6, 0), INK, 1.2)
 		draw_colored_polygon(PackedVector2Array([o + Vector2(-1.8, -9), o + Vector2(1.8, -9), o + Vector2(2.6, -3), o + Vector2(-2.6, -3)]), _tint(Color("#2f4f8a"), m))
 		draw_circle(o + Vector2(0, -10.5), 1.6, Color("#d9b08a"))
-		draw_colored_polygon(PackedVector2Array([o + Vector2(-1.6, -11.5), o + Vector2(1.6, -11.5), o + Vector2(-0.5 * dir, -15), o + Vector2(-3 * dir, -12.5)]), Color("#f2eee4"))
+		draw_colored_polygon(PackedVector2Array([o + Vector2(-1.6 * dir, -11.5), o + Vector2(1.6 * dir, -11.5), o + Vector2(-0.5 * dir, -15), o + Vector2(-3 * dir, -12.5)]), Color("#f2eee4"))
 		if sq["engaged"]:
 			var a := -0.9 + sin(ph * 1.3) * 0.7
 			draw_line(o + Vector2(1.5 * dir, -7), o + Vector2(1.5 * dir, -7) + Vector2(cos(a) * dir, sin(a)) * 4.5, Color("#d0d0d0"), 1.0)

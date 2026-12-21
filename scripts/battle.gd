@@ -53,7 +53,7 @@ func _squad(side: int, name: String, kind: String, center: Vector2, face: Vector
 		"cols": maxi(4, int(ceil(n / 3.0))), "order": "idle", "target": -1, "dest": center, "dest_face": Vector2.ZERO,
 		"speed": 14.0, "range": 115.0, "acc": 0.12, "atk": 3.0, "def": 1.0, "morale": 70.0, "n0": n,
 		"routed": false, "volley_cd": 0.0, "spivak": false, "hold_bonus": false, "pid": -1, "kill_acc": 0.0,
-		"charge_t": 0.0, "moved": 0.0, "engaged": false, "flanked": 0, "leader": center, "shot_at": 0.0}
+		"charge_t": 0.0, "moved": 0.0, "run": false, "engaged": false, "flanked": 0, "leader": center, "shot_at": 0.0}
 	_next += 1
 	squads.append(sq)
 	for i in n:
@@ -278,6 +278,7 @@ func order_move(id: int, dest: Vector2) -> void:
 	sq["dest_face"] = Vector2.ZERO
 	sq["target"] = -1
 	sq["hold_bonus"] = false
+	sq["run"] = false
 
 
 ## Шикування: стати лінією з центром dest, обличчям у face, шириною cols бійців.
@@ -297,6 +298,7 @@ func order_attack(id: int, target_id: int) -> void:
 	sq["order"] = "attack"
 	sq["target"] = target_id
 	sq["hold_bonus"] = false
+	sq["run"] = false
 
 
 ## «Стояти»: ватага зупиняється й тримає стрій (оборона ×1.3), стріляє по тих, хто в досяжності.
@@ -552,7 +554,7 @@ func _move_squad(sq: Dictionary, dt: float) -> void:
 		_turn(sq, dv, dt, 1.4)
 		# іде лише туди, куди дивиться (поки розвертається — повільно)
 		var align := maxf(0.25, Vector2(sq["face"]).dot(dv / l))
-		var stepv := minf(l, float(sq["speed"]) * align * dt)
+		var stepv := minf(l, float(sq["speed"]) * (1.7 if sq["run"] else 1.0) * align * dt)
 		sq["center"] += dv / l * stepv
 		sq["moved"] = minf(3.0, float(sq["moved"]) + dt * 1.5)
 	else:
@@ -716,7 +718,7 @@ func _men(sq: Dictionary, dt: float) -> void:
 				m["fled"] = true
 		_refresh(sq)
 		return
-	var spd := float(sq["speed"]) * 1.6 + 6.0
+	var spd := float(sq["speed"]) * (1.7 if sq["run"] else 1.0) * 1.6 + 6.0
 	var n := lm.size()
 	var ce := cols_eff(sq, n)
 	for i in n:

@@ -61,6 +61,8 @@ var _battle_btns := {}
 var _battle_status: Label
 var _battle_log: Label
 var _battle_cards := {}
+var _battle_hint: Label
+var _battle_btns_swap: Button
 var _scrolls: Array = []          # прокрутки, які можна тягнути мишею
 var _drag_scroll: ScrollContainer
 var _drag_from := Vector2.ZERO
@@ -2027,6 +2029,14 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	head.add_child(_battle_log)
 	_battle_status = _label("", 20, C_TEXT, false)
 	head.add_child(_battle_status)
+	var swap := _button("", func():
+		G.flags["swap_mouse"] = not G.flags.get("swap_mouse", false)
+		_update_battle_ui())
+	swap.custom_minimum_size = Vector2(0, 36)
+	swap.add_theme_font_size_override("font_size", 15)
+	swap.tooltip_text = "Поміняти ролі лівої й правої кнопок миші"
+	head.add_child(swap)
+	_battle_btns_swap = swap
 	var frame := PanelContainer.new()
 	frame.add_theme_stylebox_override("panel", _style(Color("#bda86e"), Color("#7a5a30"), 8, 0, 0, 3))
 	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2037,7 +2047,8 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	frame.add_child(_battle_view)
 	_battle_view.start(b)
 	_battle_view.finished.connect(_close_battle)
-	var hint := _label("ПКМ — вибрати ватагу (Shift — додати). ЛКМ: по землі — іти, по ворогу — атакувати, протягнути — вишикувати лінію. Колесо — наближення, середня кнопка / WASD — рух. Удар у фланг і тил сильніший.", 15, C_MUTED, false)
+	var hint := _label("", 15, C_MUTED, false)
+	_battle_hint = hint
 	hint.clip_text = true
 	hint.custom_minimum_size = Vector2(10, 0)
 	v.add_child(hint)
@@ -2048,7 +2059,14 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	_battle_cards = {}
 	for sq in b.our_squads():
 		var id: int = sq["id"]
-		var c := _button("", func(): _battle_view.select_only(id))
+		var c := _button("", func():
+			if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META):
+				if id in _battle_view.selected:
+					_battle_view.selected.erase(id)
+				else:
+					_battle_view.selected.append(id)
+			else:
+				_battle_view.select_only(id))
 		c.custom_minimum_size = Vector2(0, 46)
 		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		c.size_flags_stretch_ratio = 1.0
@@ -2091,6 +2109,11 @@ func _update_battle_ui() -> void:
 	if _battle_ui == null or _battle_view == null:
 		return
 	var b = _battle_view.sim
+	var sw: bool = G.flags.get("swap_mouse", false)
+	var sel_b := "ПКМ" if sw else "ЛКМ"
+	var ord_b := "ЛКМ" if sw else "ПКМ"
+	_battle_btns_swap.text = "Миша: навпаки" if sw else "Миша: як у TW"
+	_battle_hint.text = "%s — вибрати (Shift — додати, рамка — кількох, 1–5, Ctrl+A). %s — іти / атакувати, двічі — бігом, протягнути — лінія. Колесо — наближення, середня / WASD — рух, пробіл — пауза." % [sel_b, ord_b]
 	_battle_status.text = "Наші %d/%d · Вороги %d/%d" % [b.alive(0).size(), b.total(0), b.alive(1).size(), b.total(1)]
 	_battle_log.text = b.log[-1] if not b.log.is_empty() else "Ворог на виду."
 	for id in _battle_cards:
