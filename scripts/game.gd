@@ -2897,13 +2897,13 @@ func finish_battle(eid: int, b) -> String:
 	else:
 		e["mult"] = float(e["mult"]) * LOSE_MULT
 		lines.append("Бій програно (%s). Повертаються майже ні з чим." % en_name.to_lower())
-	lines.append("Ворогів упало: %d з %d." % [int(cas["enemy_down"]), int(cas["enemy_total"])])
+	lines.append("Ворогів упало: %d з %d. У наших ватагах упало: %d з %d." % [int(cas["enemy_down"]), int(cas["enemy_total"]), int(cas["our_down"]), int(cas["our_total"])])
 	if not wounded.is_empty():
-		lines.append("Поранені, добу після повернення не працюватимуть: %s." % ", ".join(wounded))
+		lines.append("Отамани поранені, добу після повернення не працюватимуть: %s." % ", ".join(wounded))
 	if not dead.is_empty():
 		lines.append("[color=#8a2f1f]Полягли: %s. Вічна пам'ять.[/color]" % ", ".join(dead))
 	elif wounded.is_empty():
-		lines.append("Усі цілі.")
+		lines.append("Отамани всі цілі.")
 	e["log"].append(lines[0])
 	if not dead.is_empty():
 		e["log"].append("[color=#8a2f1f]Полягли в бою: %s.[/color]" % ", ".join(dead))

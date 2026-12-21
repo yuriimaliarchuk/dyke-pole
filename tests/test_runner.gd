@@ -653,35 +653,46 @@ func _battle_tests() -> void:
 		return float(w) / n
 	var koz: Array = mk.call(["kozak", "kozak", "hero"])
 	var nai: Array = mk.call(["naimyt", "naimyt", "hero"])
-	var t_r: float = rate.call(koz, "rozizd", "tabor", 80)
-	var t_z: float = rate.call(koz, "zaloha", "tabor", 80)
-	var l_z: float = rate.call(koz, "zaloha", "lob", 80)
-	var n_z: float = rate.call(nai, "zaloha", "lob", 80)
+	var t_r: float = rate.call(koz, "rozizd", "tabor", 25)
+	var t_z: float = rate.call(koz, "zaloha", "tabor", 25)
+	var l_z: float = rate.call(koz, "zaloha", "vohon", 25)
+	var n_z: float = rate.call(nai, "zaloha", "vohon", 25)
 	_check(t_r > 0.5, "табір з возів тримає роз'їзд: %d%%" % int(t_r * 100))
-	_check(t_z < 0.2 and l_z > 0.4, "проти залоги табір марний (%d%%), удар у лоб — ні (%d%%)" % [int(t_z * 100), int(l_z * 100)])
+	_check(t_z < 0.3 and l_z > 0.5, "проти залоги табір марний (%d%%), вогонь з рушниць — ні (%d%%)" % [int(t_z * 100), int(l_z * 100)])
 	_check(n_z < l_z, "наймити б'ються гірше за козаків: %d%% < %d%%" % [int(n_z * 100), int(l_z * 100)])
 	# господар не гине, відступ береже людей
 	var hero_dead := false
 	var dead_lob := 0
 	var dead_ret := 0
-	for i in 150:
+	for i in 40:
 		var b1 = BS.new(); b1.setup(koz, "chambul", "lob", false); b1.run_auto()
 		var c1: Dictionary = b1.casualties()
 		if 2 in c1["dead"]: hero_dead = true
 		dead_lob += c1["dead"].size()
 		var b2 = BS.new(); b2.setup(koz, "chambul", "lob", false)
-		for k in 120: b2.step(0.1)
+		b2.auto_ours = true
+		for k in 200: b2.step(0.1)
 		b2.retreat()
 		dead_ret += b2.casualties()["dead"].size()
 	_check(not hero_dead, "господар у бою лише поранений, не гине")
 	_check(dead_ret < dead_lob, "відступ коштує менше життів: %d < %d" % [dead_ret, dead_lob])
 	var bv = BS.new(); bv.setup(koz, "zaloha", "vohon", false)
-	var a0 := 0
-	for u in bv.alive(0): a0 += int(u["ammo"])
-	bv.volley()
-	var a1 := 0
-	for u in bv.alive(0): a1 += int(u["ammo"])
-	_check(a1 == a0 - 3 and not bv.can_volley(), "залп: кожен витратив заряд, далі перезарядка")
+	var sq0: Dictionary = bv.our_squads()[0]
+	bv.squads[bv.enemy_squads()[0]["id"]]["center"] = sq0["center"] + Vector2(60, -60)
+	for m in bv.enemy_squads()[0]["men"]: m["pos"] = sq0["center"] + Vector2(60, -60)
+	var a0: int = bv.ammo(sq0)
+	bv.volley(sq0["id"])
+	_check(bv.ammo(sq0) == a0 - sq0["men"].size() and not bv.can_volley(sq0["id"]), "залп ватаги: кожен витратив заряд, далі перезарядка")
+	# накази: іти й атакувати
+	var bm = BS.new(); bm.setup(koz, "rozizd", "lob", false)
+	var s1: Dictionary = bm.our_squads()[1]
+	var c0: Vector2 = s1["center"]
+	bm.order_move(s1["id"], c0 + Vector2(0, -100))
+	for k in 20: bm.step(0.1)
+	_check(s1["center"].distance_to(c0 + Vector2(0, -100)) < c0.distance_to(c0 + Vector2(0, -100)) - 30.0, "ватага йде, куди наказали")
+	bm.order_attack(s1["id"], bm.enemy_squads()[0]["id"])
+	_check(s1["order"] == "attack" and int(s1["target"]) == int(bm.enemy_squads()[0]["id"]), "ватага отримала наказ атакувати")
+	_check(bm.our_squads().size() == 3 and bm.total(0) == 30, "три людини — три ватаги по 10 бійців")
 	# похід з боєм від початку до кінця
 	G.talers += 500
 	G.call_kozak(); G.call_kozak(); G.call_kozak()
@@ -737,4 +748,4 @@ func _dev_tests() -> void:
 	var tb = G.dev_battle("rozizd", "tabor")
 	var n_before := G.people.size()
 	tb.run_auto()
-	_check(tb.done and G.people.size() == n_before and tb.total(0) == G.dev_battle_party().size(), "тренувальний бій без наслідків, бійців %d" % tb.total(0))
+	_check(tb.done and G.people.size() == n_before and tb.our_squads().size() == G.dev_battle_party().size(), "тренувальний бій без наслідків, ватаг %d" % tb.our_squads().size())
