@@ -712,6 +712,15 @@ func _battle_tests() -> void:
 	_check(s1["center"].distance_to(c0 + Vector2(0, -100)) < c0.distance_to(c0 + Vector2(0, -100)) - 30.0, "ватага йде, куди наказали")
 	bm.order_attack(s1["id"], bm.enemy_squads()[0]["id"])
 	_check(s1["order"] == "attack" and int(s1["target"]) == int(bm.enemy_squads()[0]["id"]), "ватага отримала наказ атакувати")
+	# пагорби: з висоти б'ють сильніше, ворог шле крайні ватаги у фланг
+	var bh = BS.new(); bh.setup(koz, "zaloha", "lob", false, 5)
+	bh.hills = [{"c": Vector2(300, 300), "r": 80.0, "h": 20.0}]
+	_check(bh.height(Vector2(300, 300)) > 19.0 and bh.height(Vector2(600, 600)) < 0.5 and bh.height_bonus(Vector2(300, 300), Vector2(500, 500)) > 1.2, "пагорб: висота й перевага згори")
+	var roles: Array = bh.enemy_squads().map(func(x): return x["role"])
+	_check(roles.count("flank") == 2 and roles.count("reserve") == 1, "ворог: дві ватаги у фланг, одна в резерві, решта — лінія")
+	for st in 260: bh.step(0.2)
+	var fl_sq = bh.enemy_squads().filter(func(x): return x["role"] == "flank")[0]
+	_check(fl_sq["flank_go"] or fl_sq["engaged"] or not bh.active(fl_sq), "фланговий загін дійшов і вдарив")
 	_check(bm.our_squads().size() == 3 and bm.total(0) == 120, "три людини — три ватаги по 40 бійців")
 	# похід з боєм від початку до кінця
 	G.talers += 500

@@ -79,14 +79,26 @@ func _raw(p: Vector2) -> Vector2:
 	return Vector2(p.x - p.y, (p.x + p.y) * 0.5)
 
 
+const HZ := 0.9     # наскільки висота підіймає точку на екрані
+
+
+## Точка поля на екрані (з урахуванням висоти пагорбів).
 func iso(p: Vector2) -> Vector2:
-	return size / 2.0 + (_raw(p) - _raw(cam)) * zoom
+	return size / 2.0 + (_raw(p) - _raw(cam)) * zoom - Vector2(0, sim.height(p) * HZ * zoom)
 
 
-func world(s: Vector2) -> Vector2:
+func _world_flat(s: Vector2) -> Vector2:
 	var r := (s - size / 2.0) / zoom + _raw(cam)
 	# r.x = x - y, r.y = (x + y) / 2
 	return Vector2(r.y + r.x / 2.0, r.y - r.x / 2.0)
+
+
+## Точка поля під екранною точкою: кілька уточнень, щоб клік на схилі влучав.
+func world(s: Vector2) -> Vector2:
+	var w := _world_flat(s)
+	for i in 3:
+		w = _world_flat(s + Vector2(0, sim.height(w) * HZ * zoom))
+	return w
 
 
 func _zoom_at(screen: Vector2, f: float) -> void:
@@ -434,10 +446,7 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#bda86e"))
 	var F: float = sim.FIELD
 	draw_colored_polygon(PackedVector2Array([iso(Vector2(0, 0)), iso(Vector2(F, 0)), iso(Vector2(F, F)), iso(Vector2(0, F))]), Color("#c9b57c"))
-	for st in _stones:
-		draw_set_transform(iso(st["pos"]), 0.0, Vector2(1.0, 0.5))
-		draw_circle(Vector2.ZERO, float(st["r"]) * zoom * 1.4, Color("#b8a36a"))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_draw_hills()
 	var tl := minf(4.0, 2.0 * zoom)
 	for t in _tufts:
 		var s := iso(t)
@@ -491,6 +500,35 @@ func _draw() -> void:
 		draw_circle(iso(p["pos"]) + Vector2(4, -8 - p["t"] * 8.0) * fs, (2.0 + p["t"] * 5.0) * fs, Color(0.93, 0.91, 0.87, 0.5 * a))
 	if paused and not sim.done:
 		draw_string(get_theme_default_font(), Vector2(size.x / 2.0 - 80, 44), "ПАУЗА", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(0.25, 0.15, 0.05, 0.85))
+
+
+## Пагорби: шари-горизонталі, що світлішають до вершини, з тінню на дальньому схилі.
+func _draw_hills() -> void:
+	var base := Color("#c9b57c")
+	for h in sim.hills:
+		var hh: float = h["h"]
+		var levels := 6
+		for k in range(levels):
+			var lvl := hh * (k + 0.5) / levels
+			var d := sqrt(log(hh / lvl) / 1.3) * float(h["r"])
+			var pts := PackedVector2Array()
+			for i in 36:
+				var a := TAU * i / 36.0
+				pts.append(iso(Vector2(h["c"]) + Vector2(cos(a), sin(a)) * d))
+			var col := base.lerp(Color("#e2d39c"), float(k + 1) / levels * 0.8)
+			draw_colored_polygon(pts, col)
+			pts.append(pts[0])
+			draw_polyline(pts, Color(0.45, 0.36, 0.18, 0.22), 1.0, true)
+		# тінь на схилі, повернутому від глядача-сонця (праворуч-вниз на екрані)
+		var sh := PackedVector2Array()
+		var r0: float = float(h["r"]) * 0.9
+		for i in 19:
+			var a := -PI * 0.15 + PI * 0.9 * i / 18.0
+			sh.append(iso(Vector2(h["c"]) + Vector2(cos(a), sin(a)) * r0))
+		for i in range(18, -1, -1):
+			var a := -PI * 0.15 + PI * 0.9 * i / 18.0
+			sh.append(iso(Vector2(h["c"]) + Vector2(cos(a), sin(a)) * r0 * 0.45))
+		draw_colored_polygon(sh, Color(0.35, 0.27, 0.12, 0.12))
 
 
 func _rect_pts(c: Vector2, face: Vector2, hw: float, hd: float) -> PackedVector2Array:

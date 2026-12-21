@@ -17,7 +17,7 @@ const REAR_MULT := 3.0
 
 # Кінноту поки відклали: бої лише піхота проти піхоти.
 const ENEMIES := {
-	"zaloha": {"name": "Турецька залога", "desc": "Яничари з рушницями. Б'ють здалеку, у рукопашній тримаються міцно.", "unit": "janissary", "per": 1.3, "squad": 40},
+	"zaloha": {"name": "Турецька залога", "desc": "Яничари з рушницями. Б'ють здалеку, у рукопашній тримаються міцно.", "unit": "janissary", "per": 1.6, "squad": 40},
 }
 const UNIT := {
 	"janissary": {"atk": 3.2, "def": 1.2, "speed": 12.0, "range": 120.0, "ammo": 4, "acc": 0.10, "morale": 65.0},
@@ -46,6 +46,8 @@ var shot_count := 0
 var contacts: Array = []    # пари [a, b] у рукопашній (для малювання й звуку)
 var _next := 0
 var _cas := {}
+var hills: Array = []       # {c, r, h} — пагорби поля
+var _ai_t := 0.0
 
 
 func _squad(side: int, name: String, kind: String, center: Vector2, face: Vector2, n: int) -> Dictionary:
@@ -135,6 +137,8 @@ func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool, enem
 			m["ammo"] = ud["ammo"]
 	for sq in squads:
 		sq["morale0"] = sq["morale"]
+	_make_hills()
+	_assign_roles(line_dir)
 	if tactic == "zasidka":
 		ambush_ok = randf() < (0.6 + (0.25 if buvalyi else 0.0))
 		if ambush_ok:
@@ -150,6 +154,153 @@ func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool, enem
 			for sq in our_squads():
 				sq["morale"] = float(sq["morale"]) - 15.0
 			log.append("Засідку помітили. Довелося битися з незручного місця.")
+
+
+# ---------- Рельєф ----------
+
+func _make_hills() -> void:
+	hills = []
+	var n := randi_range(2, 4)
+	var tries := 0
+	while hills.size() < n and tries < 50:
+		tries += 1
+		var c := Vector2(randf_range(220, 680), randf_range(220, 680))
+		var ok := true
+		for h in hills:
+			if c.distance_to(h["c"]) < 160.0:
+				ok = false
+		if ok:
+			hills.append({"c": c, "r": randf_range(60, 110), "h": randf_range(14, 26)})
+
+
+## Висота точки поля (пагорби — пологі «горби»).
+func height(p: Vector2) -> float:
+	var z := 0.0
+	for h in hills:
+		var d: float = p.distance_to(h["c"]) / float(h["r"])
+		if d < 2.2:
+			z += float(h["h"]) * exp(-d * d * 1.3)
+	return z
+
+
+## Перевага висоти: +25% на кожні 20 одиниць, у межах.
+func height_bonus(from: Vector2, to: Vector2, lo := 0.8, hi := 1.3) -> float:
+	return clampf(1.0 + (height(from) - height(to)) / 20.0 * 0.25, lo, hi)
+
+
+# ---------- Розум ворога ----------
+
+## Ролі ворожих ватаг: лінія, крайні — у фланг (коли їх хоча б 3), середня позаду — резерв (коли 5+).
+func _assign_roles(line_dir: Vector2) -> void:
+	var ens := enemy_squads()
+	ens.sort_custom(func(a, b): return Vector2(a["center"]).dot(line_dir) < Vector2(b["center"]).dot(line_dir))
+	for sq in squads:
+		sq["role"] = "line"
+		sq["flank_go"] = false
+	var n := ens.size()
+	if n >= 3:
+		ens[0]["role"] = "flank"
+		ens[0]["flank_side"] = -1.0
+	if n >= 4:
+		ens[n - 1]["role"] = "flank"
+		ens[n - 1]["flank_side"] = 1.0
+	if n >= 5:
+		var mid: Dictionary = ens[n / 2]
+		mid["role"] = "reserve"
+		mid["center"] = Vector2(mid["center"]) - Vector2(mid["face"]) * 50.0
+		_place(mid)
+
+
+func _centroid(list: Array) -> Vector2:
+	var c := Vector2.ZERO
+	for sq in list:
+		c += sq["center"]
+	return c / maxf(1.0, list.size())
+
+
+func _ai_move(sq: Dictionary, dest: Vector2, face: Vector2, run := false) -> void:
+	sq["order"] = "move"
+	sq["dest"] = _clamp(dest)
+	sq["dest_face"] = face.normalized()
+	sq["target"] = -1
+	sq["run"] = run
+
+
+func _ai_attack(sq: Dictionary, tg: Dictionary, run := false) -> void:
+	sq["order"] = "attack"
+	sq["target"] = tg["id"]
+	sq["run"] = run
+
+
+## Раз на пів секунди ворожий «отаман» роздає накази.
+func _ai(dt: float) -> void:
+	_ai_t -= dt
+	if _ai_t > 0.0:
+		return
+	_ai_t = 0.5
+	var ens := enemy_squads().filter(func(x): return active(x))
+	var ours := our_squads().filter(func(x): return active(x))
+	if ens.is_empty() or ours.is_empty():
+		return
+	var our_c := _centroid(ours)
+	var en_c := _centroid(ens)
+	var front := (our_c - en_c).normalized()
+	var along := front.rotated(PI / 2)
+	var busy := ens.filter(func(x): return x["engaged"])
+	for sq in ens:
+		if sq["engaged"]:
+			continue
+		var near = _nearest_squad(sq)
+		if near == null:
+			continue
+		var d: float = sq["center"].distance_to(near["center"])
+		var shoot: bool = not _shooters(sq).is_empty()
+		# хто без набоїв або впритул до ворога — у шаблі
+		if not shoot or d < 45.0:
+			_ai_attack(sq, near, d < 120.0)
+			continue
+		match String(sq.get("role", "line")):
+			"flank":
+				if t < 5.0:
+					_ai_line(sq, near, d, front, our_c)
+					continue
+				var side := float(sq["flank_side"])
+				var srt := ours.duplicate()
+				srt.sort_custom(func(a, b): return Vector2(a["center"]).dot(along) < Vector2(b["center"]).dot(along))
+				var end: Dictionary = srt[0] if side < 0.0 else srt[srt.size() - 1]
+				if sq["flank_go"]:
+					_ai_attack(sq, end, true)
+					continue
+				# точка збоку від крайньої нашої ватаги, на одній глибині з нею
+				var pt: Vector2 = _clamp(Vector2(end["center"]) + along * side * (half_w(end) + 70.0))
+				if sq["center"].distance_to(pt) < 30.0 or t > 40.0:
+					sq["flank_go"] = true
+					_ai_attack(sq, end, true)
+				else:
+					_ai_move(sq, pt, end["center"] - pt, sq["center"].distance_to(pt) > 80.0)
+			"reserve":
+				if not busy.is_empty() or d < 150.0:
+					var help: Dictionary = busy[0] if not busy.is_empty() else near
+					var tgt = _nearest_squad(help)
+					if tgt != null:
+						_ai_attack(sq, tgt, true)
+				else:
+					_ai_move(sq, en_c - front * 70.0, front)
+			_:
+				_ai_line(sq, near, d, front, our_c)
+
+
+## Лінія: усі ватаги наступають разом фронтом до нашого війська, стають на постріл і стріляють.
+func _ai_line(sq: Dictionary, near: Dictionary, d: float, front: Vector2, our_c: Vector2) -> void:
+	var rng := float(sq["range"]) + height(sq["center"])
+	var depth := (our_c - Vector2(sq["center"])).dot(front)     # відстань до нашої лінії вздовж фронту
+	if d > rng - 8.0 and depth > rng - 25.0:
+		_ai_move(sq, Vector2(sq["center"]) + front * minf(d - (rng - 18.0), depth - (rng - 30.0)), front)
+	else:
+		sq["order"] = "idle"
+		sq["target"] = near["id"]
+		sq["dest_face"] = (Vector2(near["center"]) - Vector2(sq["center"])).normalized().lerp(front, 0.5).normalized()
+		sq["dest"] = sq["center"]
 
 
 # ---------- Стрій ----------
@@ -325,9 +476,10 @@ func attack_all() -> void:
 
 func _shoot_target(sq: Dictionary, extra := 0.0) -> Variant:
 	var tg = squad_by_id(int(sq["target"]))
-	if tg != null and active(tg) and sq["center"].distance_to(tg["center"]) <= float(sq["range"]) + extra:
+	var rng := float(sq["range"]) + height(sq["center"]) + extra     # з пагорба видно й б'ється далі
+	if tg != null and active(tg) and sq["center"].distance_to(tg["center"]) <= rng:
 		return tg
-	return _nearest_squad(sq, float(sq["range"]) + extra)
+	return _nearest_squad(sq, rng)
 
 
 func _shooters(sq: Dictionary) -> Array:
@@ -417,6 +569,7 @@ func step(dt: float) -> void:
 		sq["charge_t"] = maxf(0.0, float(sq["charge_t"]) - dt)
 		sq["shot_at"] = maxf(0.0, float(sq["shot_at"]) - dt)
 		_think(sq)
+	_ai(dt)
 	for sq in squads:
 		_move_squad(sq, dt)
 	_push_apart()
@@ -494,7 +647,9 @@ func _think(sq: Dictionary) -> void:
 		if sq["order"] == "attack":
 			sq["order"] = "idle"
 		tg = null
-	if sq["side"] == 1 or auto_ours:
+	if sq["side"] == 1:
+		return
+	if auto_ours:
 		if sq["order"] == "hold" or sq["order"] == "move":
 			return
 		if tg == null:
@@ -557,7 +712,8 @@ func _move_squad(sq: Dictionary, dt: float) -> void:
 		_turn(sq, dv, dt, 1.4)
 		# іде лише туди, куди дивиться (поки розвертається — повільно)
 		var align := maxf(0.25, Vector2(sq["face"]).dot(dv / l))
-		var stepv := minf(l, float(sq["speed"]) * (1.7 if sq["run"] else 1.0) * align * dt)
+		var slope := (height(Vector2(sq["center"]) + dv / l * 6.0) - height(sq["center"])) / 6.0
+		var stepv := minf(l, float(sq["speed"]) * (1.7 if sq["run"] else 1.0) * align * clampf(1.0 - slope * 1.2, 0.6, 1.15) * dt)
 		sq["center"] += dv / l * stepv
 		sq["moved"] = minf(3.0, float(sq["moved"]) + dt * 1.5)
 	else:
@@ -619,6 +775,7 @@ func _melee(att: Dictionary, vict: Dictionary, dt: float) -> void:
 		"rear": mult = REAR_MULT
 	if float(att["charge_t"]) > 0.0:
 		mult *= 1.7 if tactic == "lob" and att["side"] == 0 else 1.4
+	mult *= height_bonus(att["center"], vict["center"])     # згори вниз б'ють сильніше
 	var df := float(vict["def"]) * (1.3 if vict["hold_bonus"] else 1.0)
 	var morale_f := clampf(float(att["morale"]) / 60.0, 0.6, 1.2)
 	vict["kill_acc"] = float(vict["kill_acc"]) + dt * _fighters(att, vict) * float(att["atk"]) * KR * mult * morale_f / df
@@ -671,7 +828,7 @@ func _fire(sq: Dictionary, m: Dictionary, tg: Dictionary, mult: float) -> void:
 	if randf() < 0.35:
 		shots.append({"a": m["pos"], "b": lm[randi() % mini(lm.size(), cols_eff(tg) * 2)]["pos"], "t": 0.2})
 	tg["shot_at"] = 1.5
-	var acc := float(sq["acc"]) * mult
+	var acc := float(sq["acc"]) * mult * height_bonus(sq["center"], tg["center"], 0.85, 1.3)
 	if side_hit(tg, sq) != "front":
 		acc *= 1.3
 	if randf() < acc:
