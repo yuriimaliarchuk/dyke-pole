@@ -20,6 +20,7 @@ var sel_cell := Vector2i(-1, -1)   # вибрана порожня клітин�
 var _tile_src := {}                # місцевість -> клітинка-зразок на підкладці
 var font: Font
 var zoom := 1.0
+var fill_size := Vector2.ZERO    # увесь екран поля (задає main.gd); clip_size — та частина, що не під спливним вікном
 var clip_size := Vector2(720, 1026)  # видима область (задає main.gd)
 
 var _ground: Texture2D
@@ -102,11 +103,24 @@ func cell_at(local: Vector2) -> Vector2i:
 
 # ================= Камера =================
 
+## Найменше наближення, за якого земля заповнює весь екран (без темних смуг по боках).
+func min_zoom() -> float:
+	var ls := land_size()
+	var fs := fill_size if fill_size != Vector2.ZERO else clip_size
+	return maxf(ZOOM_MIN, maxf(fs.x / maxf(1.0, ls.x), fs.y / maxf(1.0, ls.y)))
+
+
 func _clamp_pos() -> void:
+	var mz := min_zoom()
+	if zoom < mz:
+		zoom = mz
+		scale = Vector2(zoom, zoom)
+	# межі руху — за всім екраном (спливне вікно лише накриває частину, а не обрізає поле)
+	var fs := fill_size if fill_size != Vector2.ZERO else clip_size
 	var ls := land_size() * zoom
-	var lo := clip_size - ls
-	position.x = clampf(position.x, minf(lo.x, 0.0), 0.0) if ls.x >= clip_size.x else (clip_size.x - ls.x) / 2.0
-	position.y = clampf(position.y, minf(lo.y, 0.0), 0.0) if ls.y >= clip_size.y else (clip_size.y - ls.y) / 2.0
+	var lo := fs - ls
+	position.x = clampf(position.x, minf(lo.x, 0.0), 0.0) if ls.x >= fs.x else (fs.x - ls.x) / 2.0
+	position.y = clampf(position.y, minf(lo.y, 0.0), 0.0) if ls.y >= fs.y else (fs.y - ls.y) / 2.0
 
 
 func pan(d: Vector2) -> void:
@@ -118,7 +132,7 @@ func pan(d: Vector2) -> void:
 
 func zoom_at(factor: float, local: Vector2) -> void:
 	var g := position + local * zoom
-	zoom = clampf(zoom * factor, ZOOM_MIN, ZOOM_MAX)
+	zoom = clampf(zoom * factor, min_zoom(), maxf(ZOOM_MAX, min_zoom()))
 	scale = Vector2(zoom, zoom)
 	position = g - local * zoom
 	_clamp_pos()

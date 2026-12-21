@@ -10,7 +10,8 @@ const H := 720.0
 const TOP_H := 72.0
 const NAV_H := 60.0
 const PANEL_W := 470.0               # бічна панель праворуч
-const VIEW_W := W - PANEL_W          # хутір і мапа ліворуч
+const VIEW_W := W                    # хутір і мапа — на весь екран
+const POP_W := 440.0                  # спливне вікно праворуч (лише коли щось вибрано)
 const AREA_H := H - TOP_H - NAV_H
 
 ## Збірка для тестерів (позначка «tester» в експорті): без кнопок прискорення часу й тестових кнопок.
@@ -39,6 +40,7 @@ var map_clip: Control
 var _map_centered := false
 var panel: PanelContainer
 var panel_box: VBoxContainer
+var chip: Button
 var build_fab: Button
 var _pan_tween: Tween
 var sheet: PanelContainer
@@ -304,14 +306,14 @@ func _build() -> void:
 	map_clip.add_child(map_view)
 	map_view.place_tapped.connect(func(_id): _queue_refresh())
 
-	# Бічна контекстна панель праворуч
+	# Спливне вікно праворуч: з'являється лише коли вибрано будівлю, клітинку, місце на мапі чи будуємо
 	var pnl := PanelContainer.new()
 	panel = pnl
-	pnl.position = Vector2(VIEW_W, TOP_H)
-	pnl.size = Vector2(PANEL_W, AREA_H)
-	var ps := _style(C_PANEL, Color.TRANSPARENT, 0, 20, 14)
-	ps.border_width_left = 2
-	ps.border_color = C_LINE
+	pnl.position = Vector2(W - POP_W - 12, TOP_H + 12)
+	pnl.size = Vector2(POP_W, 200)
+	var ps := _style(Color(C_PANEL, 0.96), C_LINE, 14, 18, 14, 2)
+	ps.shadow_color = Color(0, 0, 0, 0.45)
+	ps.shadow_size = 10
 	pnl.add_theme_stylebox_override("panel", ps)
 	add_child(pnl)
 	var pscroll := ScrollContainer.new()
@@ -322,6 +324,15 @@ func _build() -> void:
 	panel_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel_box.add_theme_constant_override("separation", 10)
 	pscroll.add_child(panel_box)
+
+	# Плашка поточного завдання (хутір) і звання (мапа) — внизу ліворуч, не закриває поле
+	chip = _button("", _on_chip)
+	chip.add_theme_font_size_override("font_size", 18)
+	chip.add_theme_stylebox_override("normal", _style(Color(C_PANEL, 0.88), C_LINE, 22, 16, 8, 2))
+	chip.add_theme_stylebox_override("hover", _style(Color(C_PANEL, 0.96), C_GOLD, 22, 16, 8, 2))
+	chip.add_theme_stylebox_override("pressed", _style(Color(C_PANEL, 0.96), C_GOLD, 22, 16, 8, 2))
+	chip.clip_text = true
+	add_child(chip)
 
 	# Плаваюча кнопка «Будувати» над хутором
 	build_fab = _button("+ Будувати", _open_build_menu)
@@ -571,18 +582,26 @@ func _refresh() -> void:
 	mbox = panel_box
 	view_clip.visible = tab == "khutir"
 	map_clip.visible = tab == "map"
-	panel.visible = tab == "khutir" or tab == "map"
+	var popup := false
 	if tab == "map":
-		_map_panel()
-	elif view.placing != "":
-		_placement_panel()
-	elif view.selected != "":
-		_building_panel(view.selected)
-	elif view.sel_cell.x >= 0 and tab == "khutir":
-		_cell_panel(view.sel_cell)
-	else:
-		_goal_card(panel_box, true)
+		if map_view.selected != "":
+			_map_panel()
+			popup = true
+	elif tab == "khutir":
+		popup = true
+		if view.placing != "":
+			_placement_panel()
+		elif view.selected != "":
+			_building_panel(view.selected)
+		elif view.sel_cell.x >= 0:
+			_cell_panel(view.sel_cell)
+		else:
+			popup = false
+	panel.visible = popup
 	_wrap_buttons(panel_box)
+	_refresh_chip()
+	if popup:
+		call_deferred("_fit_popup")
 	_layout_panel()
 	sheet.visible = tab == "people" or tab == "goals" or tab == "rada"
 	var sst := _style(C_PANEL, Color.TRANSPARENT, 0, 200 if tab == "goals" else 24, 18)
@@ -596,6 +615,49 @@ func _refresh() -> void:
 		_wrap_buttons(sheet_box)
 
 
+## Спливне вікно — висотою за вмістом (але не вище за поле), праворуч угорі.
+func _fit_popup() -> void:
+	if not panel.visible:
+		return
+	var h: float = panel_box.get_combined_minimum_size().y + 40.0
+	panel.size = Vector2(POP_W, clampf(h, 120.0, AREA_H - 24.0))
+	panel.position = Vector2(W - POP_W - 12, TOP_H + 12)
+
+
+## Плашка внизу ліворуч: на хуторі — поточне завдання (або «Забрати нагороду»), на мапі — звання.
+func _refresh_chip() -> void:
+	chip.visible = tab == "khutir" or tab == "map"
+	if not chip.visible:
+		return
+	var t := ""
+	if tab == "map":
+		var nr = G.next_rank()
+		t = "%s · вплив %d%s   ·  ?" % [G.rank_name(), G.vplyv, (" / %d" % int(nr["vplyv"])) if nr != null else ""]
+	else:
+		var g = G.current_goal()
+		if g == null:
+			t = "Усі завдання виконано"
+		elif G.goal_done():
+			t = "✓ %s — забрати нагороду" % g["title"]
+		else:
+			var pr := G.goal_progress(g)
+			t = "Завдання: %s · %d/%d" % [g["title"], pr[0], pr[1]]
+	chip.text = t
+	chip.add_theme_color_override("font_color", C_GOLD if tab == "khutir" and G.current_goal() != null and G.goal_done() else C_TEXT)
+	var w := minf(chip.get_theme_font("font").get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x + 44.0, 560.0)
+	chip.size = Vector2(w, 46)
+	chip.position = Vector2(16, TOP_H + AREA_H - 62)
+
+
+func _on_chip() -> void:
+	if tab == "map":
+		_show_map_legend()
+	elif G.current_goal() != null and G.goal_done():
+		G.claim_goal()
+	else:
+		_set_tab("goals")
+
+
 ## Нижній аркуш: вищий, коли вибрано будівлю чи розміщуємо нову; камера показує вибране над аркушем.
 var _last_focus := ""
 
@@ -606,7 +668,8 @@ func _layout_panel() -> void:
 		return
 	build_fab.position = Vector2(VIEW_W - 224, TOP_H + AREA_H - 84)
 	build_fab.visible = view.placing == "" and view.selected == "" and view.sel_cell.x < 0 and tab == "khutir"
-	view.clip_size = Vector2(VIEW_W, AREA_H)
+	view.fill_size = Vector2(VIEW_W, AREA_H)
+	view.clip_size = Vector2(VIEW_W - (POP_W + 24.0 if panel.visible else 0.0), AREA_H)
 	var visible_h := AREA_H
 	var focus := view.selected if view.selected != "" else ("ghost:%s" % str(view.ghost) if view.placing != "" else ("cell:%s" % str(view.sel_cell) if view.sel_cell.x >= 0 else ""))
 	if focus != _last_focus:
@@ -626,7 +689,8 @@ func _layout_map_panel() -> void:
 	build_fab.visible = false
 	var visible_h := AREA_H
 	map_clip.size = Vector2(VIEW_W, AREA_H)
-	map_view.clip_size = map_clip.size
+	map_view.fill_size = Vector2(VIEW_W, AREA_H)
+	map_view.clip_size = Vector2(VIEW_W - (POP_W + 24.0 if panel.visible else 0.0), AREA_H)
 	map_view.pan(Vector2.ZERO)
 	if not _map_centered:
 		_map_centered = true
@@ -732,6 +796,7 @@ func _show_map_legend() -> void:
 
 func _start_camera() -> void:
 	view.clip_size = Vector2(VIEW_W, AREA_H)
+	view.fill_size = Vector2(VIEW_W, AREA_H)
 	var hata := G.first_of("hata")
 	var pt: Vector2 = view.rect_of(hata).get_center() if hata != "" else view.land_size() / 2.0
 	view.center_on(pt, AREA_H, false)
