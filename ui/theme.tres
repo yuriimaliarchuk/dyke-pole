@@ -1,4 +1,4 @@
-[gd_resource type="Theme" load_steps=30 format=3]
+[gd_resource type="Theme" load_steps=32 format=3]
 
 [ext_resource type="FontVariation" path="res://ui/serif_bold.tres" id="1_jf26r"]
 [ext_resource type="FontFile" path="res://fonts/Lora-Variable.ttf" id="2_6lx7k"]
@@ -239,6 +239,38 @@ bg_color = Color(0.164706, 0.12549, 0.0862745, 1)
 border_width_top = 2
 border_color = Color(0.360784, 0.290196, 0.2, 1)
 
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_jf26r"]
+content_margin_left = 14.0
+content_margin_top = 12.0
+content_margin_right = 14.0
+content_margin_bottom = 12.0
+bg_color = Color(0.227451, 0.180392, 0.129412, 1)
+border_width_left = 8
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.360784, 0.290196, 0.2, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_6lx7k"]
+content_margin_left = 3.0
+content_margin_top = 3.0
+content_margin_right = 3.0
+content_margin_bottom = 3.0
+bg_color = Color(0.109804, 0.0823529, 0.054902, 1)
+border_width_left = 4
+border_width_top = 4
+border_width_right = 4
+border_width_bottom = 4
+border_color = Color(0.360784, 0.290196, 0.2, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_qx2h7"]
 content_margin_left = 24.0
 content_margin_top = 18.0
@@ -382,6 +414,10 @@ Button/styles/hover = SubResource("StyleBoxFlat_47c11")
 Button/styles/hover_pressed = SubResource("StyleBoxFlat_2j8s8")
 Button/styles/normal = SubResource("StyleBoxFlat_mo6nk")
 Button/styles/pressed = SubResource("StyleBoxFlat_qijjd")
+CardName/base_type = &"Label"
+CardName/colors/font_color = Color(0.917647, 0.862745, 0.737255, 1)
+CardName/font_sizes/font_size = 26
+CardName/fonts/font = ExtResource("1_jf26r")
 Chip/base_type = &"Button"
 Chip/font_sizes/font_size = 18
 Chip/styles/hover = SubResource("StyleBoxFlat_de4b7")
@@ -423,6 +459,10 @@ NavButton/styles/normal = SubResource("StyleBoxFlat_2d6lx")
 NavButton/styles/pressed = SubResource("StyleBoxFlat_6eqeh")
 Note/base_type = &"Label"
 Note/colors/font_color = Color(0.85098, 0.756863, 0.537255, 1)
+PersonCard/base_type = &"PanelContainer"
+PersonCard/styles/panel = SubResource("StyleBoxFlat_jf26r")
+PortraitFrame/base_type = &"PanelContainer"
+PortraitFrame/styles/panel = SubResource("StyleBoxFlat_6lx7k")
 RichTextLabel/colors/default_color = Color(0.917647, 0.862745, 0.737255, 1)
 RichTextLabel/fonts/bold_font = ExtResource("1_jf26r")
 Sheet/base_type = &"PanelContainer"

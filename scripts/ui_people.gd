@@ -3,6 +3,16 @@ extends "res://scripts/ui_khutir.gd"
 
 # ================= Люди =================
 
+const PersonCard = preload("res://scenes/ui/person_card.tscn")
+
+
+## Рамка в колір типу жителя: копія стилю з теми, змінено лише колір рамки.
+func _tint_border(c: Control, col: Color) -> void:
+	var s: StyleBox = get_theme_stylebox("panel", c.theme_type_variation).duplicate()   # картка ще не в дереві — беремо з теми екрана
+	if s is StyleBoxFlat:
+		s.border_color = col
+	c.add_theme_stylebox_override("panel", s)
+
 func _people_sheet() -> void:
 	sheet_box.add_child(_title("Люди хутора: %d з %d" % [G.people.size(), G.liudy.housing()], 34))
 	sheet_box.add_child(_live(_rich("", 22), func():
@@ -38,21 +48,14 @@ func _people_sheet() -> void:
 	pgrid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sheet_box.add_child(pgrid)
 	for p in G.people:
-		var card := PanelContainer.new()
+		# картка — scenes/ui/person_card.tscn (рамка й розклад), вигляд — теми PersonCard, PortraitFrame, CardName
+		var card: PanelContainer = PersonCard.instantiate()
 		var tcol: Color = TYPE_COL[G.liudy.person_type(p)]
-		var cst := _style(Color("#3a2e21"), tcol, 10, 14, 12, 2)
-		cst.border_width_left = 8
-		card.add_theme_stylebox_override("panel", cst)
-		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 14)
-		card.add_child(hb)
-		hb.add_child(_portrait(p, 104))
-		var v := VBoxContainer.new()
-		v.add_theme_constant_override("separation", 6)
-		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		hb.add_child(v)
-		var name_l := _title(p["name"], 26, C_TEXT)
-		v.add_child(name_l)
+		_tint_border(card, tcol)
+		_tint_border(card.get_node("%PortraitFrame"), tcol)
+		card.get_node("%Portrait").texture = _portrait_tex(p)
+		card.get_node("%Name").text = p["name"]
+		var v: VBoxContainer = card.get_node("%Lines")
 		var status: String = "у поході" if p["away"] else ("робота: " + G.khutir.B(p["job"])["name"].to_lower() if p["job"] != "" else "без роботи")
 		if G.lykho.is_sick(p):
 			status += " · [хворіє ще %s]" % G.fmt_time(float(p["sick_until"]) - G.clock)
@@ -65,7 +68,6 @@ func _people_sheet() -> void:
 			vh.add_theme_font_override("font", serif)
 			v.add_child(vh)
 			_unwrap_width(v)
-			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			pgrid.add_child(card)
 			continue
 		v.add_child(_label("%s · %s" % [G.liudy.kind_name(p["kind"], p.get("sex", "m")), status], 20, C_MUTED))
@@ -97,10 +99,9 @@ func _people_sheet() -> void:
 			btns.append(_button("Зняти з роботи", func(): G.liudy.assign(pid, "")))
 		if G.liudy.is_single(p) and not p["away"]:
 			btns.append(_button("Весілля…", func(): _open_wedding(pid)))
-		if not btns.is_empty():
-			v.add_child(_row(btns))
+		for bt in btns:
+			card.get_node("%Buttons").add_child(bt)
 		_unwrap_width(v)
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pgrid.add_child(card)
 
 

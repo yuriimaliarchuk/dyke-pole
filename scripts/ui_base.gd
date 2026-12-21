@@ -120,10 +120,16 @@ func _next_popup() -> void:
 	pass
 
 
-func _portrait(p: Dictionary, side := 96) -> Control:
+func _portrait_tex(p: Dictionary) -> Texture2D:
 	var key := G.liudy.portrait_key(p)
 	if not _portraits.has(key):
 		_portraits[key] = load("res://assets/portraits/%s.png" % key)
+	return _portraits[key]
+
+
+func _portrait(p: Dictionary, side := 96) -> Control:
+	var key := G.liudy.portrait_key(p)
+	_portrait_tex(p)
 	var frame := PanelContainer.new()
 	var st := _style(Color("#1c150e"), TYPE_COL[G.liudy.person_type(p)], 12, 3, 3, 4)
 	frame.add_theme_stylebox_override("panel", st)
