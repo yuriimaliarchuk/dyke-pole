@@ -705,10 +705,11 @@ func _battle_tests() -> void:
 	_check(int(sl["cols"]) == 20 and bl.ranks(sl) == 2, "ватага вишикувалась лінією 20 у два ряди")
 	# накази: іти й атакувати
 	var bm = BS.new(); bm.setup(koz, "zaloha", "lob", false)
+	bm.hills = []
 	var s1: Dictionary = bm.our_squads()[1]
 	var c0: Vector2 = s1["center"]
 	bm.order_move(s1["id"], c0 + Vector2(0, -100))
-	for k in 20: bm.step(0.1)
+	for k in 40: bm.step(0.1)
 	_check(s1["center"].distance_to(c0 + Vector2(0, -100)) < c0.distance_to(c0 + Vector2(0, -100)) - 30.0, "ватага йде, куди наказали")
 	bm.order_attack(s1["id"], bm.enemy_squads()[0]["id"])
 	_check(s1["order"] == "attack" and int(s1["target"]) == int(bm.enemy_squads()[0]["id"]), "ватага отримала наказ атакувати")

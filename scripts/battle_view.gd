@@ -32,6 +32,12 @@ var _box_to := Vector2.INF
 var _run_next := false
 var _pan_from := Vector2.INF
 var _touches := {}
+var _mid_shift := false
+
+
+## Середня кнопка: тут рухає поле (у 3D — обертає камеру).
+func _middle_drag(d: Vector2) -> void:
+	_pan_screen(d)
 
 
 func start(b) -> void:
@@ -215,6 +221,7 @@ func _gui_input(ev: InputEvent) -> void:
 				if ev.pressed: _zoom_at(ev.position, 1.0 / 1.12)
 			MOUSE_BUTTON_MIDDLE:
 				_pan_from = ev.position if ev.pressed else Vector2.INF
+				_mid_shift = ev.shift_pressed
 			_:
 				if sim.done or _touches.size() >= 2:
 					pass
@@ -255,7 +262,7 @@ func _gui_input(ev: InputEvent) -> void:
 		accept_event()
 	elif ev is InputEventMouseMotion:
 		if _pan_from != Vector2.INF:
-			_pan_screen(ev.position - _pan_from)
+			_middle_drag(ev.position - _pan_from)
 			_pan_from = ev.position
 		elif _drag_from != Vector2.INF:
 			_drag_to = ev.position
@@ -443,6 +450,15 @@ func form_line(a: Vector2, b: Vector2) -> void:
 func _draw() -> void:
 	if sim == null:
 		return
+	var fs := clampf(zoom / 2.2, 0.35, 2.4)    # розмір фігурки
+	_draw_ground(fs)
+	_draw_orders()
+	_draw_units(fs)
+	_draw_top(fs)
+
+
+## Земля, пагорби, трава, полеглі.
+func _draw_ground(fs: float) -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#bda86e"))
 	var F: float = sim.FIELD
 	draw_colored_polygon(PackedVector2Array([iso(Vector2(0, 0)), iso(Vector2(F, 0)), iso(Vector2(F, F)), iso(Vector2(0, F))]), Color("#c9b57c"))
@@ -455,12 +471,14 @@ func _draw() -> void:
 		draw_line(s, s + Vector2(-1, -2) * tl, Color("#8b7a3e"), 1.0)
 		draw_line(s, s + Vector2(0.5, -2.5) * tl, Color("#8b7a3e"), 1.0)
 		draw_line(s, s + Vector2(1.5, -1.5) * tl, Color("#8b7a3e"), 1.0)
-	var fs := clampf(zoom / 2.2, 0.35, 2.4)    # розмір фігурки
 	for sq in sim.squads:
 		for m in sq["men"]:
 			if m["down"]:
 				_draw_fallen(sq, m, fs)
-	# вибір і накази під ногами
+
+
+## Під ногами: контури вибраних, лінії наказів, позначки, рамка вибору, лінія шикування.
+func _draw_orders() -> void:
 	for id in selected:
 		var sq = sim.squad_by_id(id)
 		_draw_footprint(sq, Color(1, 0.95, 0.6, 0.85))
@@ -472,17 +490,22 @@ func _draw() -> void:
 			if tg != null and sim.active(tg):
 				_dash(iso(sq["center"]), iso(tg["center"]), Color(0.9, 0.3, 0.2, 0.8))
 	for mk in _marks:
-		var r: float = (6.0 + float(mk["t"]) * 18.0) * zoom
-		draw_set_transform(iso(mk["pos"]), 0.0, Vector2(1.0, 0.5))
-		draw_arc(Vector2.ZERO, r, 0, TAU, 24, Color(mk["col"], 1.0 - float(mk["t"]) / 0.8), 2.0, true)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		var r: float = 6.0 + float(mk["t"]) * 18.0
+		var pts := PackedVector2Array()
+		for i in 25:
+			var a := TAU * i / 24.0
+			pts.append(iso(Vector2(mk["pos"]) + Vector2(cos(a), sin(a)) * r))
+		draw_polyline(pts, Color(mk["col"], 1.0 - float(mk["t"]) / 0.8), 2.0, true)
 	if _drag_from != Vector2.INF and _drag_from.distance_to(_drag_to) >= DRAG_MIN and not selected.is_empty():
 		draw_line(_drag_from, _drag_to, Color(1, 0.95, 0.6, 0.9), 3.0, true)
 	if _box_from != Vector2.INF and _box_from.distance_to(_box_to) >= DRAG_MIN:
 		var br := Rect2(_box_from, Vector2.ZERO).expand(_box_to)
 		draw_rect(br, Color(1, 0.95, 0.6, 0.12))
 		draw_rect(br, Color(1, 0.95, 0.6, 0.9), false, 1.5)
-	# бійці з глибиною
+
+
+## Бійці з глибиною (у 3D їх малює сцена).
+func _draw_units(fs: float) -> void:
 	var items: Array = []
 	for sq in sim.squads:
 		for m in sim.live_men(sq):
@@ -490,6 +513,10 @@ func _draw() -> void:
 	items.sort_custom(func(a, b): return a[0] < b[0])
 	for it in items:
 		_draw_man(it[2], it[1], fs)
+
+
+## Над усім: корогви, постріли, дим, пауза.
+func _draw_top(fs: float) -> void:
 	for sq in sim.squads:
 		if sim.active(sq):
 			_draw_banner(sq, fs)
@@ -636,12 +663,17 @@ func _draw_fallen(sq: Dictionary, m: Dictionary, fs: float) -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-func _draw_banner(sq: Dictionary, fs: float) -> void:
+## Де стоїть корогва ватаги на екрані.
+func _banner_base(sq: Dictionary, fs: float) -> Vector2:
 	var lp := iso(sq["leader"])
 	var top := lp.y
 	for m in sim.live_men(sq):
 		top = minf(top, iso(m["pos"]).y)
-	var base := Vector2(lp.x, top - 14 * fs)
+	return Vector2(lp.x, top - 14 * fs)
+
+
+func _draw_banner(sq: Dictionary, fs: float) -> void:
+	var base := _banner_base(sq, fs)
 	var col := squad_color(sq)
 	draw_line(base + Vector2(0, 10 * fs), base + Vector2(0, -14), INK, 1.4)
 	draw_colored_polygon(PackedVector2Array([base + Vector2(0, -14), base + Vector2(12, -10.5), base + Vector2(0, -7)]), col)

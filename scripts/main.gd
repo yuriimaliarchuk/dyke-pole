@@ -1033,6 +1033,7 @@ func _open_dev() -> void:
 	sec.call("Бої (тренувальний бій — люди з хутора, без наслідків)", [
 		# _dev_go("Бій: роз'їзд", func(): _show_battle_choice(-1, "rozizd"), G.dev_battle_party().is_empty()),
 		_dev_go("Тренувальний бій…", func(): _test_setup_open()),
+		_dev_btn("Вигляд бою: " + ("2D" if G.flags.get("battle_2d", false) else "3D"), func(): G.flags["battle_2d"] = not G.flags.get("battle_2d", false)),
 		# _dev_go("Бій: чамбул", func(): _show_battle_choice(-1, "chambul"), G.dev_battle_party().is_empty()),
 		_dev_go("Бій у поході зараз", func(): G.dev_battle_now(), wexp == null),
 		_dev_go("Завершити походи", func(): G.dev_finish_expeditions(), G.expeditions.is_empty()),
@@ -2081,6 +2082,7 @@ func _next_popup() -> void:
 
 const BattleSim = preload("res://scripts/battle.gd")
 const BattleView = preload("res://scripts/battle_view.gd")
+const BattleView3D = preload("res://scripts/battle_view_3d.gd")
 const ENEMY_INTRO := {
 	"rozizd": "Загін наздогнав татарський роз'їзд! Вершники кружляють довкола, вже беруться за луки.",
 	"zaloha": "На шляху турецька залога. Яничари стали в ряд, рушниці напоготові.",
@@ -2151,7 +2153,7 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.clip_contents = true
 	v.add_child(frame)
-	_battle_view = BattleView.new()
+	_battle_view = BattleView.new() if G.flags.get("battle_2d", false) else BattleView3D.new()
 	_battle_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.add_child(_battle_view)
 	_battle_view.start(b)

@@ -1,0 +1,454 @@
+extends "res://scripts/battle_view.gd"
+## Поле бою в 3D, як у першому Shogun: справжній рельєф і вільна камера, а бійці — пласкі спрайти,
+## повернуті до камери. Логіка бою (battle.gd), керування й накладки (контури, накази, корогви, дим)
+## — ті самі, що в ізометрії; тут лише інша «проекція» і сцена.
+## Камера: WASD/стрілки — рух, колесо — наближення, затиснута середня — обертати й нахиляти, Q/E — обертати.
+
+const S := 0.25        # одиниця поля бою → метри
+const HS := 0.3        # висота пагорба → метри
+const ATLAS := preload("res://assets/battle/units.png")
+const CORPSES := preload("res://assets/battle/corpses.png")
+const TUFT := preload("res://assets/battle/tuft.png")
+const BLOB := preload("res://assets/battle/blob.png")
+
+const SPRITE_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_opaque;
+uniform sampler2D atlas : source_color, filter_linear_mipmap;
+uniform vec2 grid = vec2(4.0, 3.0);
+uniform bool billboard = true;
+uniform float shade = 1.0;
+varying vec3 tint;
+varying vec4 cd;
+varying float flip;
+void vertex() {
+	tint = COLOR.rgb;
+	cd = INSTANCE_CUSTOM;
+	vec3 cam_r = normalize(vec3(INV_VIEW_MATRIX[0].x, 0.0, INV_VIEW_MATRIX[0].z));
+	vec3 fwd = vec3(cos(cd.x), 0.0, sin(cd.x));
+	flip = dot(fwd, cam_r) < 0.0 ? 1.0 : 0.0;
+	if (billboard) {
+		// стоїть прямо, але на крутому куті камери трохи нахиляється до неї (щоб згори не ставав смужкою)
+		vec3 up = normalize(mix(vec3(0.0, 1.0, 0.0), INV_VIEW_MATRIX[1].xyz, 0.55));
+		vec3 wp = MODEL_MATRIX[3].xyz + cam_r * VERTEX.x + up * VERTEX.y;
+		POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(wp, 1.0);
+	} else {
+		POSITION = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	}
+}
+void fragment() {
+	vec2 uv = UV;
+	if (billboard && flip > 0.5) uv.x = 1.0 - uv.x;
+	vec4 t = texture(atlas, (vec2(cd.y, cd.z) + uv) / grid);
+	if (t.a < 0.5) discard;
+	vec3 c = t.rgb;
+	if (t.g < 0.12 && abs(t.r - t.b) < 0.12 && t.r > 0.25) c = tint * (t.r + 0.2);
+	c = mix(c, vec3(1.0), cd.w * 0.6);
+	ALBEDO = c * shade;
+}
+"""
+
+var vp: SubViewport
+var cam3: Camera3D
+var _target := Vector3.ZERO
+var _yaw := -PI / 4.0
+var _pitch := 0.75
+var _dist := 140.0
+var _units_mm: MultiMesh
+var _dead_mm: MultiMesh
+var _blob_mm: MultiMesh
+var _dead_done := 0
+
+
+func start(b) -> void:
+	super.start(b)
+	_build_world()
+	resized.connect(func(): if vp != null: vp.size = Vector2i(size))
+
+
+func to3(p: Vector2, up := 0.0) -> Vector3:
+	return Vector3(p.x * S, sim.height(p) * HS + up, p.y * S)
+
+
+# ---------- Сцена ----------
+
+func _build_world() -> void:
+	if vp != null:
+		vp.queue_free()
+	vp = SubViewport.new()
+	vp.size = Vector2i(maxi(64, int(size.x)), maxi(64, int(size.y)))
+	vp.own_world_3d = true
+	vp.msaa_3d = Viewport.MSAA_2X
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(vp)
+	var root := Node3D.new()
+	vp.add_child(root)
+	# небо, туман, світло
+	var env := Environment.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color("#6f9ccc")
+	sky_mat.sky_horizon_color = Color("#d9ceb0")
+	sky_mat.ground_horizon_color = Color("#d8c690")
+	sky_mat.ground_bottom_color = Color("#a8925a")
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.55
+	env.fog_enabled = true
+	env.fog_light_color = Color("#d9cca6")
+	env.fog_density = 0.0011
+	env.fog_sky_affect = 0.3
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	var we := WorldEnvironment.new()
+	we.environment = env
+	root.add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation = Vector3(deg_to_rad(-48), deg_to_rad(-35), 0)
+	sun.light_energy = 1.3
+	sun.light_color = Color("#fff1d6")
+	root.add_child(sun)
+	root.add_child(_terrain())
+	root.add_child(_grass())
+	_blob_mm = _mm_flat(BLOB, Vector2(1.3, 0.8), true)
+	root.add_child(_mm_node(_blob_mm))
+	_dead_mm = _mm_sprite(CORPSES, Vector2(1.0, 3.0), Vector2(1.9, 1.1), false, 0.75)
+	root.add_child(_mm_node(_dead_mm))
+	_dead_mm.instance_count = sim.total(0) + sim.total(1)
+	_dead_mm.visible_instance_count = 0
+	_dead_done = 0
+	_units_mm = _mm_sprite(ATLAS, Vector2(4.0, 3.0), Vector2(1.1, 1.95), true, 1.0)
+	root.add_child(_mm_node(_units_mm))
+	cam3 = Camera3D.new()
+	cam3.fov = 50.0
+	cam3.far = 900.0
+	root.add_child(cam3)
+	fit_camera()
+
+
+func _terrain() -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lo := -500.0
+	var hi := 1400.0
+	var n := 150
+	var step := (hi - lo) / n
+	var noise := FastNoiseLite.new()
+	noise.seed = 3
+	noise.frequency = 0.004
+	var grid: Array = []
+	for j in n + 1:
+		var row: Array = []
+		for i in n + 1:
+			var p := Vector2(lo + i * step, lo + j * step)
+			var h: float = sim.height(p)
+			var v := noise.get_noise_2d(p.x, p.y)
+			var col := Color("#9c8f4e").lerp(Color("#7d7a3c"), clampf(0.5 + v, 0.0, 1.0) * 0.7)
+			col = col.lerp(Color("#b8a565"), clampf(h / 30.0, 0.0, 0.6))
+			row.append([Vector3(p.x * S, h * HS, p.y * S), col, Vector2(p.x, p.y) / 40.0])
+		grid.append(row)
+	for j in n:
+		for i in n:
+			var q := [grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]]
+			for k in [0, 1, 2, 0, 2, 3]:
+				st.set_color(q[k][1])
+				st.set_uv(q[k][2])
+				st.add_vertex(q[k][0])
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 1.0
+	var tex := NoiseTexture2D.new()
+	tex.seamless = true
+	tex.width = 256
+	tex.height = 256
+	var nz := FastNoiseLite.new()
+	nz.frequency = 0.06
+	tex.noise = nz
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.82, 0.8, 0.74))
+	ramp.set_color(1, Color(1.0, 1.0, 1.0))
+	tex.color_ramp = ramp
+	mat.albedo_texture = tex
+	mi.material_override = mat
+	return mi
+
+
+func _sprite_material(tex: Texture2D, grid: Vector2, billboard: bool, shade: float) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = SPRITE_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("atlas", tex)
+	m.set_shader_parameter("grid", grid)
+	m.set_shader_parameter("billboard", billboard)
+	m.set_shader_parameter("shade", shade)
+	return m
+
+
+func _mm_sprite(tex: Texture2D, grid: Vector2, quad: Vector2, billboard: bool, shade: float) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	var mesh: Mesh
+	if billboard:
+		var q := QuadMesh.new()
+		q.size = quad
+		q.center_offset = Vector3(0, quad.y / 2.0, 0)
+		mesh = q
+	else:
+		var pl := PlaneMesh.new()
+		pl.size = quad
+		mesh = pl
+	(mesh as PrimitiveMesh).material = _sprite_material(tex, grid, billboard, shade)
+	mm.mesh = mesh
+	return mm
+
+
+func _mm_flat(tex: Texture2D, quad: Vector2, transparent: bool) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var pl := PlaneMesh.new()
+	pl.size = quad
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if transparent:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pl.material = m
+	mm.mesh = pl
+	return mm
+
+
+func _mm_node(mm: MultiMesh) -> MultiMeshInstance3D:
+	var n := MultiMeshInstance3D.new()
+	n.multimesh = mm
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return n
+
+
+func _grass() -> MultiMeshInstance3D:
+	var mm := _mm_sprite(TUFT, Vector2.ONE, Vector2(0.8, 0.8), true, 0.95)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 21
+	mm.instance_count = 5000
+	for i in mm.instance_count:
+		var p := Vector2(rng.randf_range(-150, 1050), rng.randf_range(-150, 1050))
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * rng.randf_range(0.7, 1.4)), to3(p, -0.05)))
+		mm.set_instance_color(i, Color.WHITE)
+		mm.set_instance_custom_data(i, Color(rng.randf() * TAU, 0, 0, 0))
+	return _mm_node(mm)
+
+
+# ---------- Камера ----------
+
+func fit_camera() -> void:
+	if sim == null or cam3 == null:
+		return
+	var c := Vector2.ZERO
+	for sq in sim.squads:
+		c += sq["center"]
+	c /= maxf(1.0, sim.squads.size())
+	_target = to3(c)
+	var en: Vector2 = sim.enemy_centroid(0)
+	var ours: Vector2 = sim._centroid(sim.our_squads())
+	var fwd := (en - ours).normalized()
+	_yaw = atan2(-fwd.x, -fwd.y)       # камера позаду наших, дивиться на ворога
+	_dist = clampf(ours.distance_to(en) * S * 0.9, 50.0, 200.0)
+	_target = to3(ours.lerp(en, 0.35))
+	_pitch = 0.5
+	_update_cam()
+
+
+func _update_cam() -> void:
+	_target.x = clampf(_target.x, -50.0, sim.FIELD * S + 50.0)
+	_target.z = clampf(_target.z, -50.0, sim.FIELD * S + 50.0)
+	_target.y = sim.height(Vector2(_target.x, _target.z) / S) * HS
+	var off := Basis(Vector3.UP, _yaw) * (Basis(Vector3.RIGHT, -_pitch) * Vector3(0, 0, _dist))
+	cam3.look_at_from_position(_target + off, _target)
+
+
+func _zoom_at(screen: Vector2, f: float) -> void:
+	if cam3 == null:
+		return
+	# наближення до точки під курсором
+	var w := world(screen)
+	var p := to3(w)
+	_dist = clampf(_dist / f, 18.0, 320.0)
+	_target = _target.lerp(Vector3(p.x, _target.y, p.z), 0.12 if f > 1.0 else 0.0)
+	_update_cam()
+
+
+func _pan_screen(d: Vector2) -> void:
+	if cam3 == null:
+		return
+	var right := Vector3(cos(_yaw), 0, -sin(_yaw))
+	var fwd := Vector3(-sin(_yaw), 0, -cos(_yaw))
+	var k := _dist / 520.0
+	_target += (-right * d.x + fwd * d.y) * k
+	_update_cam()
+
+
+func _middle_drag(d: Vector2) -> void:
+	if _mid_shift:
+		_pan_screen(d)
+		return
+	_yaw -= d.x * 0.006
+	_pitch = clampf(_pitch + d.y * 0.004, 0.2, 1.15)
+	_update_cam()
+
+
+# ---------- Проекція: поле ↔ екран ----------
+
+func iso(p: Vector2) -> Vector2:
+	if cam3 == null:
+		return super.iso(p)
+	var v := to3(p, 0.05)
+	if cam3.is_position_behind(v):
+		return Vector2(-9999, -9999)
+	return cam3.unproject_position(v)
+
+
+## Промінь з камери до перетину з землею.
+func world(s: Vector2) -> Vector2:
+	if cam3 == null:
+		return super.world(s)
+	var o := cam3.project_ray_origin(s)
+	var dir := cam3.project_ray_normal(s)
+	var t := 0.0
+	var prev := 0.0
+	while t < 1500.0:
+		var p := o + dir * t
+		var h: float = sim.height(Vector2(p.x, p.z) / S) * HS
+		if p.y <= h:
+			# уточнити між prev і t
+			var a := prev
+			var b := t
+			for i in 10:
+				var m := (a + b) / 2.0
+				var q := o + dir * m
+				if q.y <= sim.height(Vector2(q.x, q.z) / S) * HS:
+					b = m
+				else:
+					a = m
+			var r := o + dir * b
+			return Vector2(r.x, r.z) / S
+		prev = t
+		t += 1.0 + t * 0.01
+	var flat := o + dir * (-o.y / minf(-0.001, dir.y))
+	return Vector2(flat.x, flat.z) / S
+
+
+# ---------- Кадр ----------
+
+func _process(delta: float) -> void:
+	super._process(delta)
+	if cam3 == null:
+		return
+	if Input.is_key_pressed(KEY_Q):
+		_yaw += 1.4 * delta
+		_update_cam()
+	if Input.is_key_pressed(KEY_E):
+		_yaw -= 1.4 * delta
+		_update_cam()
+	_sync_units()
+
+
+## Перекладає бійців із симуляції в 3D: живі — спрайти з кадром, полеглі — лежать на землі.
+func _sync_units() -> void:
+	var live: Array = []
+	for sq in sim.squads:
+		for m in sim.live_men(sq):
+			live.append([m, sq])
+	if _units_mm.instance_count < live.size():
+		_units_mm.instance_count = live.size() + 64
+		_blob_mm.instance_count = _units_mm.instance_count
+	_units_mm.visible_instance_count = live.size()
+	_blob_mm.visible_instance_count = live.size()
+	for i in live.size():
+		var m: Dictionary = live[i][0]
+		var sq: Dictionary = live[i][1]
+		var p := to3(m["pos"])
+		_units_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p))
+		_blob_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p + Vector3(0, 0.25, 0)))
+		var row := 2 if sq["kind"] == "janissary" else (1 if sq["kind"] == "naimyt" else 0)
+		var frame := 0
+		var ph := float(m["ph"])
+		if sq["engaged"] and sin(ph * 1.3) > 0.2:
+			frame = 3
+		elif m.get("moving", false) or sq["routed"]:
+			frame = 1 + (int(ph / PI) % 2)
+		var f: Vector2 = sq["face"]
+		if sq["routed"]:
+			f = -f
+		_units_mm.set_instance_color(i, _cloth(sq))
+		_units_mm.set_instance_custom_data(i, Color(atan2(f.y, f.x), frame, row, float(m["flash"]) * 3.0))
+	# полеглі: додаються, коли падають, і лишаються
+	for sq in sim.squads:
+		for m in sq["men"]:
+			if m["down"] and not m.get("_corpse", false):
+				m["_corpse"] = true
+				if _dead_done >= _dead_mm.instance_count:
+					continue
+				var row := 2 if sq["kind"] == "janissary" else (1 if sq["kind"] == "naimyt" else 0)
+				var yaw := randf() * TAU
+				_dead_mm.set_instance_transform(_dead_done, Transform3D(Basis(Vector3.UP, yaw), to3(m["pos"], 0.3)))
+				_dead_mm.set_instance_color(_dead_done, _cloth(sq))
+				_dead_mm.set_instance_custom_data(_dead_done, Color(0, 0, row, 0))
+				_dead_done += 1
+				_dead_mm.visible_instance_count = _dead_done
+
+
+func _cloth(sq: Dictionary) -> Color:
+	match sq["kind"]:
+		"janissary": return Color("#3a5fa8")
+		"naimyt": return Color("#e9e0c8")
+		"hero": return Color("#b8281e")
+	return CLOTH[int(sq["id"]) % CLOTH.size()].lightened(0.1)
+
+
+# ---------- Малювання поверх 3D ----------
+
+func _draw() -> void:
+	if sim == null or vp == null:
+		super._draw()
+		return
+	draw_texture_rect(vp.get_texture(), Rect2(Vector2.ZERO, size), false)
+	var fs := 1.0
+	_draw_orders()
+	_draw_top(fs)
+
+
+## Постріли й дим — на висоті рушниці, а не біля ніг.
+func _draw_top(fs: float) -> void:
+	for sq in sim.squads:
+		if sim.active(sq):
+			_draw_banner(sq, fs)
+	for sh in sim.shots:
+		var a := _p3(to3(sh["a"], 1.4))
+		var b := _p3(to3(sh["b"], 1.2))
+		draw_line(a, b, Color(1.0, 0.85, 0.4, 0.8), 1.2)
+	for p in _puffs:
+		var k := 1.0 - float(p["t"]) / 1.6
+		var c := to3(p["pos"], 1.5 + float(p["t"]) * 1.2)
+		var r := (_p3(c + Vector3(0.4 + float(p["t"]) * 1.2, 0, 0)) - _p3(c)).length()
+		draw_circle(_p3(c), clampf(r, 1.5, 40.0), Color(0.93, 0.91, 0.87, 0.5 * k))
+	if paused and not sim.done:
+		draw_string(get_theme_default_font(), Vector2(size.x / 2.0 - 80, 44), "ПАУЗА", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(1, 0.95, 0.8, 0.95))
+
+
+func _p3(v: Vector3) -> Vector2:
+	if cam3.is_position_behind(v):
+		return Vector2(-9999, -9999)
+	return cam3.unproject_position(v)
+
+
+func _banner_base(sq: Dictionary, fs: float) -> Vector2:
+	var head := to3(sq["leader"], 3.2)
+	if cam3.is_position_behind(head):
+		return Vector2(-9999, -9999)
+	return cam3.unproject_position(head)
