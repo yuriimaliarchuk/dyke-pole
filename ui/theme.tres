@@ -1,4 +1,4 @@
-[gd_resource type="Theme" load_steps=29 format=3]
+[gd_resource type="Theme" load_steps=30 format=3]
 
 [ext_resource type="FontVariation" path="res://ui/serif_bold.tres" id="1_jf26r"]
 [ext_resource type="FontFile" path="res://fonts/Lora-Variable.ttf" id="2_6lx7k"]
@@ -289,6 +289,8 @@ bg_color = Color(0.109804, 0.0823529, 0.054902, 1)
 border_width_bottom = 2
 border_color = Color(0.360784, 0.290196, 0.2, 1)
 
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_jf26r"]
+
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_4f1vg"]
 content_margin_left = 4.0
 content_margin_top = 4.0
@@ -335,6 +337,30 @@ corner_radius_bottom_left = 4
 
 [resource]
 default_font_size = 24
+BattleStart/base_type = &"Button"
+BattleStart/colors/font_color = Color(0.878431, 0.698039, 0.352941, 1)
+BattleStart/font_sizes/font_size = 20
+BattleStatus/base_type = &"Label"
+BattleStatus/colors/font_color = Color(0.94902, 0.901961, 0.784314, 1)
+BattleStatus/colors/font_shadow_color = Color(0, 0, 0, 0.75)
+BattleStatus/constants/shadow_offset_x = 1
+BattleStatus/constants/shadow_offset_y = 1
+BattleStatus/constants/shadow_outline_size = 3
+BattleStatus/font_sizes/font_size = 17
+BattleText/base_type = &"Label"
+BattleText/colors/font_color = Color(0.94902, 0.901961, 0.784314, 1)
+BattleText/colors/font_shadow_color = Color(0, 0, 0, 0.75)
+BattleText/constants/shadow_offset_x = 1
+BattleText/constants/shadow_offset_y = 1
+BattleText/constants/shadow_outline_size = 3
+BattleText/font_sizes/font_size = 15
+BattleTitle/base_type = &"Label"
+BattleTitle/colors/font_color = Color(0.878431, 0.698039, 0.352941, 1)
+BattleTitle/colors/font_shadow_color = Color(0, 0, 0, 0.75)
+BattleTitle/constants/shadow_offset_x = 1
+BattleTitle/constants/shadow_offset_y = 1
+BattleTitle/constants/shadow_outline_size = 3
+BattleTitle/font_sizes/font_size = 20
 BuildFab/base_type = &"Button"
 BuildFab/font_sizes/font_size = 24
 BuildFab/fonts/font = ExtResource("1_jf26r")
@@ -406,6 +432,13 @@ TopBar/styles/panel = SubResource("StyleBoxFlat_8dcbj")
 TopText/base_type = &"RichTextLabel"
 TopText/font_sizes/bold_font_size = 22
 TopText/font_sizes/normal_font_size = 19
+UnitCard/base_type = &"Button"
+UnitCard/styles/disabled = SubResource("StyleBoxEmpty_jf26r")
+UnitCard/styles/focus = SubResource("StyleBoxEmpty_jf26r")
+UnitCard/styles/hover = SubResource("StyleBoxEmpty_jf26r")
+UnitCard/styles/hover_pressed = SubResource("StyleBoxEmpty_jf26r")
+UnitCard/styles/normal = SubResource("StyleBoxEmpty_jf26r")
+UnitCard/styles/pressed = SubResource("StyleBoxEmpty_jf26r")
 VScrollBar/styles/grabber = SubResource("StyleBoxFlat_4f1vg")
 VScrollBar/styles/grabber_highlight = SubResource("StyleBoxFlat_mjtt5")
 VScrollBar/styles/grabber_pressed = SubResource("StyleBoxFlat_2kqek")

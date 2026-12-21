@@ -3,16 +3,6 @@ extends Button
 ## скільки бійців, смужка духу, патрони й значки режимів (рукопашна, стрільба вимкнена, стоїть).
 
 const BattleSim = preload("res://scripts/battle.gd")
-const CARDS := preload("res://assets/battle/cards.png")
-const TINT_SHADER := """
-shader_type canvas_item;
-uniform vec4 tint : source_color;
-void fragment() {
-	vec4 t = texture(TEXTURE, UV) * COLOR;
-	if (t.g < 0.12 && abs(t.r - t.b) < 0.12 && t.r > 0.25) t.rgb = tint.rgb * (t.r + 0.2);
-	COLOR = t;
-}
-"""
 
 var sim
 var view
@@ -22,45 +12,20 @@ var _portrait: TextureRect
 var _deco: Control
 
 
+## Вигляд картки — у scenes/ui/unit_card.tscn (портрет, відступи) і варіації теми UnitCard.
+## Тут лише дані: яка ватага, номер, колір одягу на портреті.
 func setup(b, v, id: int, num: int, tint: Color) -> void:
 	sim = b
 	view = v
 	sq_id = id
 	number = num
-	flat = true
-	focus_mode = Control.FOCUS_NONE
-	custom_minimum_size = Vector2(58, 74)
-	clip_contents = true
-	var empty := StyleBoxEmpty.new()
-	for st in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
-		add_theme_stylebox_override(st, empty)
-	_portrait = TextureRect.new()
-	var at := AtlasTexture.new()
-	at.atlas = CARDS
+	_portrait = $Portrait
+	_deco = $Deco
 	var sq = sim.squad_by_id(id)
 	var col := 2 if sq["kind"] == "hero" else (1 if sq["kind"] == "naimyt" else 0)
-	at.region = Rect2(col * 96, 0, 96, 96)
-	_portrait.texture = at
-	_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	_portrait.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_portrait.offset_left = 2
-	_portrait.offset_right = -2
-	_portrait.offset_top = 2
-	_portrait.offset_bottom = -14
-	_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sh := Shader.new()
-	sh.code = TINT_SHADER
-	var m := ShaderMaterial.new()
-	m.shader = sh
-	m.set_shader_parameter("tint", tint)
-	_portrait.material = m
-	add_child(_portrait)
-	_deco = Control.new()
-	_deco.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_deco.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	(_portrait.texture as AtlasTexture).region = Rect2(col * 96, 0, 96, 96)
+	(_portrait.material as ShaderMaterial).set_shader_parameter("tint", tint)
 	_deco.draw.connect(_draw_deco)
-	add_child(_deco)
 
 
 func refresh() -> void:

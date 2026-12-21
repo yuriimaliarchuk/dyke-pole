@@ -1,27 +1,37 @@
+@tool
 extends Button
 ## Кнопка-піктограма без підкладки (як у мінімалістичній панелі Total War).
 ## Значок малюється лініями зі світлою заливкою й темною обводкою, щоб читався на будь-якій землі.
 ## active — перемикач увімкнений (золотий значок).
 
-var kind := ""
+## Який значок малювати: all, volley, type, fire, melee, hold, charge, pause, play, retreat, skip.
+@export var kind := "":
+	set(v):
+		kind = v
+		queue_redraw()
 var active := false
 const LIGHT := Color("#f2e6c8")
 const GOLD := Color("#f0c24a")
 const DARK := Color(0.08, 0.05, 0.02, 0.85)
 
 
-func setup(k: String, tip: String) -> void:
-	kind = k
-	tooltip_text = tip
+func _ready() -> void:
 	flat = true
 	focus_mode = Control.FOCUS_NONE
 	text = ""
-	custom_minimum_size = Vector2(40, 40)
+	if custom_minimum_size == Vector2.ZERO:
+		custom_minimum_size = Vector2(40, 40)
 	var empty := StyleBoxEmpty.new()
 	for st in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
 		add_theme_stylebox_override(st, empty)
 	mouse_entered.connect(queue_redraw)
 	mouse_exited.connect(queue_redraw)
+
+
+## Для кнопок, створених кодом (у сценах kind і підказку задають в інспекторі).
+func setup(k: String, tip: String) -> void:
+	kind = k
+	tooltip_text = tip
 
 
 func set_active(on: bool) -> void:

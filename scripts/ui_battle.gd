@@ -136,8 +136,8 @@ func _test_setup_open() -> void:
 const BattleSim = preload("res://scripts/battle.gd")
 const BattleView = preload("res://scripts/battle_view.gd")
 const BattleView3D = preload("res://scripts/battle_view_3d.gd")
-const UnitCard = preload("res://scripts/unit_card.gd")
-const IconButton = preload("res://scripts/icon_button.gd")
+const UnitCardScene = preload("res://scenes/ui/unit_card.tscn")
+const BattleHud = preload("res://scenes/battle_hud.tscn")
 const ENEMY_INTRO := {
 	"rozizd": "Загін наздогнав татарський роз'їзд! Вершники кружляють довкола, вже беруться за луки.",
 	"zaloha": "На шляху турецька залога. Яничари стали в ряд, рушниці напоготові.",
@@ -177,58 +177,33 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	if b == null:
 		return
 	_battle_eid = eid
-	_battle_ui = Control.new()
-	_battle_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_battle_ui.mouse_filter = Control.MOUSE_FILTER_STOP
+	# Вигляд — у scenes/battle_hud.tscn (написи, «До бою!», панель наказів) і ui/theme.tres (Battle*).
+	_battle_ui = BattleHud.instantiate()
 	add_child(_battle_ui)
-	# поле — на весь екран; усе інше — легкі накладки поверх
 	_battle_view = BattleView.new() if G.chas.flags.get("battle_2d", false) else BattleView3D.new()
 	_battle_view.position = Vector2.ZERO
 	_battle_view.size = Vector2(W, H)
-	_battle_ui.add_child(_battle_view)
+	_battle_ui.get_node("%Field").add_child(_battle_view)
 	_battle_view.start(b)
 	_battle_view.finished.connect(_close_battle)
-	# угорі ліворуч: що за бій і що щойно сталося
-	var tl := VBoxContainer.new()
-	tl.position = Vector2(16, 8)
-	tl.add_theme_constant_override("separation", 0)
-	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_battle_ui.add_child(tl)
-	var ttl := _shadow_label(String(BattleSim.ENEMIES[b.enemy]["name"]), 20, C_GOLD)
-	tl.add_child(ttl)
-	_battle_log = _shadow_label("", 15, Color("#f2e6c8"))
-	_battle_log.custom_minimum_size = Vector2(620, 0)
-	_battle_log.clip_text = true
-	tl.add_child(_battle_log)
-	# угорі праворуч: сили
-	_battle_status = _shadow_label("", 17, Color("#f2e6c8"))
-	_battle_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_battle_status.position = Vector2(W - 420, 10)
-	_battle_status.size = Vector2(404, 24)
-	_battle_ui.add_child(_battle_status)
-	# угорі по центру: «До бою!» на розстановці
-	_battle_start = _button("До бою!", func():
+	_battle_ui.get_node("%EnemyName").text = String(BattleSim.ENEMIES[b.enemy]["name"])
+	_battle_log = _battle_ui.get_node("%LastEvent")
+	_battle_status = _battle_ui.get_node("%Status")
+	_battle_start = _battle_ui.get_node("%StartButton")
+	_hook(_battle_start, func():
 		b.begin()
 		Snd.play("battle"))
-	_battle_start.custom_minimum_size = Vector2(200, 46)
-	_battle_start.position = Vector2(W / 2.0 - 100, 10)
-	_battle_start.add_theme_font_size_override("font_size", 20)
-	_battle_start.add_theme_color_override("font_color", C_GOLD)
-	_battle_ui.add_child(_battle_start)
-	# унизу по центру: компактні значки ватаг
-	var cards := HBoxContainer.new()
-	cards.add_theme_constant_override("separation", 4)
-	cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_battle_ui.add_child(cards)
+	# унизу по центру: значки ватаг (scenes/ui/unit_card.tscn)
+	var cards: HBoxContainer = _battle_ui.get_node("%Cards")
 	_battle_cards = {}
 	var ours: Array = b.our_squads()
 	for i in ours.size():
 		var sq: Dictionary = ours[i]
 		var id: int = sq["id"]
-		var c = UnitCard.new()
+		var c = UnitCardScene.instantiate()
+		cards.add_child(c)
 		var tint: Color = _battle_view._cloth(sq) if _battle_view.has_method("_cloth") else _battle_view.squad_color(sq)
 		c.setup(b, _battle_view, id, i + 1, tint)
-		c.custom_minimum_size = Vector2(58, 74)
 		c.pressed.connect(func():
 			Snd.play("click")
 			if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META):
@@ -238,50 +213,41 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 					_battle_view.selected.append(id)
 			else:
 				_battle_view.select_only(id))
-		cards.add_child(c)
 		_battle_cards[id] = c
-	var cw := ours.size() * 62
-	cards.position = Vector2(W / 2.0 - cw / 2.0, H - 82)
-	# унизу праворуч: піктограми наказів
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 2)
-	_battle_ui.add_child(row)
+	# унизу праворуч: накази (кнопки лежать у сцені, тут — що вони роблять)
 	var sel_ids := func() -> Array: return _battle_view.selected
-	var mk := func(k: String, tip: String, cb: Callable) -> Button:
-		var bt = IconButton.new()
-		bt.setup(k, tip)
-		bt.pressed.connect(func():
-			Snd.play("click")
-			cb.call())
-		row.add_child(bt)
-		return bt
-	_battle_btns = {
-		"all": mk.call("all", "Вибрати всі ватаги (Ctrl+A)", func(): _battle_view.select_all()),
-		"volley": mk.call("volley", "Залп! (V)", func():
+	var acts := {
+		"all": func(): _battle_view.select_all(),
+		"volley": func():
 			for id in sel_ids.call():
 				if b.deploying:
 					b.next_type(id)
 				else:
-					b.volley(id)),
-		"fire": mk.call("fire", "Стрільба за готовністю (F)", func():
+					b.volley(id),
+		"fire": func():
 			var on: bool = not _all_selected(b, "fire_at_will")
 			for id in sel_ids.call():
-				b.set_fire_at_will(id, on)),
-		"melee": mk.call("melee", "Рукопашна (R)", func():
+				b.set_fire_at_will(id, on),
+		"melee": func():
 			var on: bool = not _all_selected(b, "melee_mode")
 			for id in sel_ids.call():
-				b.set_melee(id, on)),
-		"hold": mk.call("hold", "Стояти (H)", func():
+				b.set_melee(id, on),
+		"hold": func():
 			for id in sel_ids.call():
-				b.order_hold(id)),
-		"charge": mk.call("charge", "Усі в атаку", func(): b.attack_all()),
-		"pause": mk.call("pause", "Пауза (пробіл)", func(): _battle_view.paused = not _battle_view.paused),
-		"retreat": mk.call("retreat", "Відступ", func(): b.retreat()),
-		"skip": mk.call("skip", "Бій без мене — одразу результат", func():
+				b.order_hold(id),
+		"charge": func(): b.attack_all(),
+		"pause": func(): _battle_view.paused = not _battle_view.paused,
+		"retreat": func(): b.retreat(),
+		"skip": func():
 			b.run_auto()
-			_close_battle()),
+			_close_battle(),
 	}
-	row.position = Vector2(W - _battle_btns.size() * 42 - 12, H - 52)
+	_battle_btns = {}
+	for bt in _battle_ui.get_node("%Orders").get_children():
+		var k := String(bt.name)
+		_battle_btns[k] = bt
+		if acts.has(k):
+			_hook(bt, acts[k])
 	_update_battle_ui()
 
 
