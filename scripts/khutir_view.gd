@@ -490,7 +490,10 @@ func _draw_building(b: String) -> void:
 	if bd["build_until"] > 0.0:
 		_badge(top, "Будується: %s" % G.fmt_time(bd["build_until"] - G.clock), Color("#5a4630"), Color("#f3e6c4"))
 	elif bd["level"] == 0:
-		_badge(top, "Відбудувати · %d тал." % G.build_cost(b), Color("#7a4a22"), Color("#fff1d2"))
+		if G.needs_reason(G.T(b)) != "":
+			_badge(top, "спершу ставок" if G.T(b) == "kukhnia" else "поки не можна", Color("#4a3a2a"), Color("#d9c8a8"))
+		else:
+			_badge(top, "Відбудувати · %d тал." % G.build_cost(b), Color("#7a4a22"), Color("#fff1d2"))
 	elif G.B(b).has("produces"):
 		var ready := int(bd["ready"])
 		if ready >= 1:

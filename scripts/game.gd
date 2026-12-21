@@ -11,7 +11,7 @@ signal popup_ready          # з'явилась подія чи підсумок
 # --- Баланс ---
 const START_TALERS := 60
 const START_CHERVINTSI := 20
-const START_RES := {"wood": 30, "fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "salt": 0, "kharch": 24, "pryp": 0}
+const START_RES := {"wood": 30, "fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "salt": 0, "kharch": 40, "pryp": 0}
 const DUTY := 0.15                  # мито на митниці: частка товару (кошовий може змінити, див. duty())
 # Рада й вибори кошового
 const YEAR_H := 4 * 168.0           # рік гри = 4 сезони = 4 тижні
@@ -164,6 +164,7 @@ var diet := ""
 var terrain_mods := {}              # "x,y" -> нова місцевість
 var khar_used := 0
 var clearing: Array = []
+var flags := {}                     # одноразові пояснення: raw_notice, kitchen_intro
 var kurens: Array = []              # [{id, name, kozaks, party, strength, cand, cool_until, promise, grudge}]
 var npcs: Array = []                # старшини: [{id, name, party, trait, rel, funds}]
 var posts := {}                     # посада -> "player" / id старшини / "otaman:<курінь>" / ""
@@ -242,12 +243,13 @@ func new_game() -> void:
 	buildings = {}
 	next_id = 1
 	for t in START_LAYOUT:
-		_new_building(t, START_LAYOUT[t], 0 if t == "stavok" else 1)
+		_new_building(t, START_LAYOUT[t], 0 if t in ["stavok", "kukhnia"] else 1)
 	kitchen_recipe = "yushka"
 	diet = ""
 	terrain_mods = {}
 	khar_used = 0
 	clearing = []
+	flags = {}
 	_reset_sich()
 	zahot_mode = "off"
 	people = []
@@ -255,8 +257,6 @@ func new_game() -> void:
 	_add_person({"name": "Остап Щука", "kind": "kozak", "traits": ["ribalka"]})
 	_add_person({"name": "Петро Безштанько", "kind": "naimyt", "traits": ["pyiak"]})
 	var odarka := _add_person({"name": "Одарка Щука", "kind": "druzhyna", "sex": "f", "traits": ["hospodynia"]})
-	odarka["job"] = first_of("kukhnia")
-	odarka["slot"] = "base"
 	people[1]["spouse"] = odarka["id"]
 	odarka["spouse"] = people[1]["id"]
 	expeditions = []
@@ -291,7 +291,7 @@ func save_game() -> void:
 		"shift_end": shift_end, "shift_no": shift_no, "deeds_claimed": deeds_claimed, "event_timer": event_timer,
 		"season_idx": season_idx, "season_end": season_end, "season_yield": season_yield,
 		"season_forecast": season_forecast, "lyho": lyho,
-		"terrain_mods": terrain_mods, "khar_used": khar_used, "clearing": clearing,
+		"terrain_mods": terrain_mods, "khar_used": khar_used, "clearing": clearing, "flags": flags,
 		"rada": {"kurens": kurens, "npcs": npcs, "posts": posts, "candidates": candidates, "stance": stance, "honor": honor,
 			"my_party": my_party, "kosh_party": kosh_party, "election_at": election_at, "election_warned": election_warned,
 			"nominated": nominated, "decree": decree, "duty_free_until": duty_free_until, "pending_appoint": pending_appoint,
@@ -327,6 +327,7 @@ func load_game() -> bool:
 	season_yield = d.get("season_yield", "normal"); season_forecast = d.get("season_forecast", "normal")
 	lyho = d.get("lyho", 0.0)
 	terrain_mods = d.get("terrain_mods", {}); khar_used = int(d.get("khar_used", 0)); clearing = d.get("clearing", [])
+	flags = d.get("flags", {})
 	if d.has("rada"):
 		var rd: Dictionary = d["rada"]
 		kurens = rd["kurens"]
@@ -475,6 +476,11 @@ func _sim(sec: float) -> void:
 			_normalize_slots(b)
 			log_msg("Збудовано: %s (рівень %d)." % [B(b)["name"], bd["level"]])
 			sfx.emit("built")
+			if T(b) == "kukhnia" and not flags.get("kitchen_intro", false):
+				flags["kitchen_intro"] = true
+				popups.append({"type": "result", "title": "Кухня ожила",
+					"text": "Тепер хутір їстиме гаряче.\n\n• Постав на кухню кухаря — без нього піч холодна.\n• Кухар бере сировину з комори (рибу, а згодом зерно й мед) і варить харч для всіх, скільки б людей не було.\n• Що варити, вирішуєш ти. Юшка просто ситна, а хліб, куліш і медові страви ще й дають бонус до роботи й ладу.\n• Страва, для якої нема звідки брати сировину, недоступна: хліб — поки нема поля, коржі — поки нема пасіки.\n• Якщо харчу нема, люди їдять сире просто з комори, і лад падає."})
+				popup_ready.emit()
 			changed.emit()
 
 	# Кухня й заготівля
@@ -494,6 +500,11 @@ func _sim(sec: float) -> void:
 	eating_raw = raw > 0.000001
 	starving = need > 0.000001
 	diet = kitchen_recipe if (not eating_raw and not starving and kitchen_ok()) else ""
+	if eating_raw and not flags.get("raw_notice", false):
+		flags["raw_notice"] = true
+		popups.append({"type": "result", "title": "Харч скінчився",
+			"text": "Готового харчу більше нема, тож люди їдять сиру рибу й зерно просто з комори. Тому добро в коморі тане, а лад потроху падає.\n\nЩоб годувати всіх як слід, потрібна кухня з кухарем." + ("" if max_level("kukhnia") >= 1 else " Відбудуй її — вона стоїть руїною біля хати.")})
+		popup_ready.emit()
 	if need_total > 0.0:
 		if need > 0.000001:
 			lad -= HUNGER_LAD_H * h * (need / need_total) * (0.5 if has_healer() else 1.0)
@@ -1199,6 +1210,17 @@ func build_wood(b: String) -> int:
 	return int(B(b)["wood"][lvl])
 
 
+## Чи є все, що потрібно цій будівлі (наприклад, кухні — ставок як джерело їжі).
+func needs_reason(t: String) -> String:
+	var nd: Dictionary = BUILD[t].get("needs", {})
+	for need in nd:
+		if max_level(need) < int(nd[need]):
+			if t == "kukhnia":
+				return "Спершу потрібне джерело їжі: відбудуй ставок"
+			return "Спершу потрібна будівля: %s" % BUILD[need]["name"].to_lower()
+	return ""
+
+
 func new_wood(t: String) -> int:
 	return int(BUILD[t]["wood"][0]) if BUILD[t].has("wood") else 0
 
@@ -1216,6 +1238,8 @@ func build_block_reason(b: String) -> String:
 		return "Найвищий рівень"
 	if bd["level"] == 0 and rank_index() < type_rank(T(b)):
 		return "Потрібне звання: %s" % RANKS[type_rank(T(b))]["name"]
+	if buildings[b]["level"] == 0 and needs_reason(T(b)) != "":
+		return needs_reason(T(b))
 	if talers < build_cost(b):
 		return "Бракує талерів"
 	if res["wood"] < build_wood(b):
@@ -2959,8 +2983,22 @@ func kitchen_flow() -> Array:
 	return [eat, ins]
 
 
+const RES_SOURCE := {"fish": "stavok", "grain": "pole", "honey": "pasika"}
+
+
 func recipe_locked(r: String) -> bool:
-	return max_level("kukhnia") < int(RECIPES[r]["level"])
+	return recipe_reason(r) != ""
+
+
+## Чому страва недоступна: рівень кухні або нема звідки брати сировину.
+func recipe_reason(r: String) -> String:
+	if max_level("kukhnia") < int(RECIPES[r]["level"]):
+		return "з %d рів." % int(RECIPES[r]["level"])
+	for ing in RECIPES[r]["in"]:
+		var src: String = RES_SOURCE.get(ing, "")
+		if src != "" and max_level(src) < 1:
+			return "нема %s" % {"stavok": "ставка", "pole": "поля", "pasika": "пасіки"}[src]
+	return ""
 
 
 func set_recipe(r: String) -> void:
@@ -3232,6 +3270,8 @@ func new_build_reason(t: String) -> String:
 				nxt = " (більше — зі званням «%s»)" % RANKS[i]["name"]
 				break
 		return "Ліміт: %d з %d%s" % [type_count(t), type_limit(t), nxt]
+	if needs_reason(t) != "":
+		return needs_reason(t)
 	if talers < int(BUILD[t]["cost"][0]):
 		return "Бракує талерів"
 	if res["wood"] < new_wood(t):

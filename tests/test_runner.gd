@@ -20,6 +20,14 @@ func _build(t: String) -> void:
 				return
 
 
+## Хутір як після навчання: ставок і кухня відбудовані, Одарка куховарить.
+func _start_kitchen() -> void:
+	G.buildings[S("stavok")]["level"] = 1
+	G.buildings[S("kukhnia")]["level"] = 1
+	G.flags["kitchen_intro"] = true
+	G.assign(int(G.people[3]["id"]), S("kukhnia"))
+
+
 func _check(cond: bool, what: String) -> void:
 	print(("OK   " if cond else "FAIL ") + what)
 
@@ -28,23 +36,31 @@ func _ready() -> void:
 	G.popups.clear()
 	G.speed = 0.0  # вимикаємо _process
 	_check(G.people.size() == 4 and G.spouse_of(G.people[1]) == G.people[3], "старт: 4 людини, Остап з Одаркою")
+	_check(G.buildings[S("kukhnia")]["level"] == 0 and G.build_block_reason(S("kukhnia")).begins_with("Спершу потрібне джерело їжі"), "кухня — руїна, без ставка не відбудуєш")
+	_check(G.recipe_reason("khlib") != "", "хліб недоступний: %s" % G.recipe_reason("khlib"))
 	_build("stavok")
 	_check(G.buildings[S("stavok")]["build_until"] > 0.0, "ставок будується")
 	G.advance(3 * 60)
 	_check(G.buildings[S("stavok")]["level"] == 1, "ставок збудовано")
 	G.claim_goal()
-	for p in G.people:
-		if p["kind"] != "naimyt":
-			G.assign(int(p["id"]), S("stavok"))
-	_check(G.workers(S("stavok")).size() == 2, "двоє на ставку")
+	G.assign(int(G.people[1]["id"]), S("stavok"))
+	G.assign(int(G.people[0]["id"]), S("stavok"))
+	_check(G.workers(S("stavok")).size() == 2 and G.goal_done(), "на ставку люди, завдання виконано")
 	G.claim_goal()
 	print("     ставок: %.1f риби/год" % G.building_rate(S("stavok")))
-	G.advance(3600 * 4)
+	G.advance(3600 * 2)
 	var n := G.collect(S("stavok"))
-	_check(n > 0, "зібрано риби: %d" % n)
-	G.advance(3600 * 3)
-	G.collect(S("stavok"))
-	_check(G.goal_done(), "завдання «30 риби» виконано: %s" % str(G.goal_progress(G.current_goal())))
+	_check(n > 0 and G.goal_done(), "зібрано риби: %d, завдання «5 риби» виконано" % n)
+	G.claim_goal()
+	_check(G.build_block_reason(S("kukhnia")) == "", "після ставка кухню можна відбудувати")
+	G.popups.clear()
+	_build("kukhnia")
+	G.advance(4 * 60)
+	_check(G.buildings[S("kukhnia")]["level"] == 1 and G.goal_done(), "кухню відбудовано")
+	_check(G.popups.filter(func(p): return p.get("title", "") == "Кухня ожила").size() == 1, "Сірко пояснив кухню")
+	G.claim_goal()
+	G.assign(int(G.people[3]["id"]), S("kukhnia"))
+	_check(G.goal_done(), "кухаря поставлено")
 	G.claim_goal()
 	G.talers += 200
 	_build("lisopylka")
@@ -54,6 +70,12 @@ func _ready() -> void:
 	G.claim_goal()
 	_build("pole")
 	G.advance(15 * 60)
+	_check(G.recipe_reason("khlib") == "", "з полем хліб доступний")
+	G.claim_goal()
+	G.assign(int(G.people[2]["id"]), S("pole"))
+	G.advance(3600 * 3)
+	G.collect(S("pole"))
+	_check(G.goal_done(), "завдання «5 зерна»: %s" % str(G.goal_progress(G.current_goal())))
 	G.claim_goal()
 	G.sell("fish", 40)
 	G.res["honey"] = 30; G.sell("honey", 10)
@@ -134,7 +156,7 @@ func _ready() -> void:
 	_check(not summ.is_empty(), "офлайн-підсумок: %s" % str(summ[0] if not summ.is_empty() else ""))
 	print("     ставок готово після офлайну: %.1f" % G.buildings[S("stavok")]["ready"])
 	# сезони
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	_check(G.yield_known() and G.season_name() == "Весна", "перший сезон відомий: %s" % G.season_text())
 	G.advance(G.SEASON_H * 3600 + 60)
 	_check(G.season_name() == "Літо", "новий сезон: %s" % G.season_text())
@@ -157,7 +179,7 @@ func _ready() -> void:
 	G.assign(int(vz["id"]), S("stavok"))
 	_check(vz["job"] == "", "ворожку не можна поставити на роботу")
 	# їдять з тоні, коли комора порожня
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	_build("stavok"); G.advance(200)
 	G.assign(int(G.people[1]["id"]), S("stavok"))
 	G.advance(3600 * 3)
@@ -167,11 +189,13 @@ func _ready() -> void:
 	G.advance(3600)
 	_check(G.eating_raw and G.lad > lad1 - 2.0, "без харчу їдять сировину з тоні: лад %.1f -> %.1f" % [lad1, G.lad])
 	# кухня
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	_check(G.buildings[S("kukhnia")]["level"] == 1 and G.workers(S("kukhnia")).size() == 1, "кухня з кухарем на старті")
 	G.res["fish"] = 50; G.res["kharch"] = 0
 	G.advance(3600 * 2)
 	_check(G.res["kharch"] > 0.5 and G.res["fish"] < 50, "юшка: риба -> харч (харч %.1f, риба %.1f)" % [G.res["kharch"], G.res["fish"]])
+	_check(G.recipe_reason("kulish") == "нема поля", "куліш без поля недоступний")
+	_build("pole"); G.advance(15 * 60)
 	G.set_recipe("kulish"); G.res["fish"] = 30; G.res["grain"] = 30
 	var g0: float = G.res["grain"]
 	G.advance(3600)
@@ -181,7 +205,7 @@ func _ready() -> void:
 	G.set_recipe("korzhi")
 	_check(G.kitchen_recipe == "kulish", "медові коржі закриті на 1 рівні кухні")
 	# одна кухня годує десятьох
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	while G.people.size() < 10:
 		var np: Dictionary = G.people[0].duplicate(true)
 		np["id"] = 900 + G.people.size(); np["job"] = ""; np["slot"] = ""
@@ -203,7 +227,7 @@ func _ready() -> void:
 	G.res["honey"] = 20; G.res["pryp"] = 10
 	_check(G.expedition_reason("trade", 2).begins_with("Бракує припасів"), "похід вимагає припасів: %s" % G.expedition_reason("trade", 2))
 	# зміни, настрій, утома
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	_build("stavok"); G.advance(200)
 	var hero = G.people[0]
 	G.assign(int(hero["id"]), S("stavok"))
@@ -232,7 +256,7 @@ func _ready() -> void:
 	G.assign(int(hero["id"]), ""); G.advance(G.SHIFT_H * 3600)
 	_check(hero["streak"] == 0, "відпочив: утома скинута, настрій %s" % hero["mood"])
 	# події під час гри
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	G.advance(3600 * 5)
 	_check(not G.popups.any(func(p): return p["type"] == "event"), "прискорений час не засипає подіями")
 	G.tick_events(7 * 60)
@@ -251,7 +275,7 @@ func _ready() -> void:
 	G.claim_deed(d0["id"])
 	_check(G.deeds_claimed.has(d0["id"]), "нагорода за справу отримана, червінці %d" % G.chervintsi)
 	# розміщення на сітці
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	_check(G.buildings.size() == 4 and G.T(S("stavok")) == "stavok", "старт: хата, комора, кухня й руїна ставка на сітці")
 	_check(G.place_reason("stavok", Vector2i(10, 4)) != "", "ставок не можна посеред степу: %s" % G.place_reason("stavok", Vector2i(10, 4)))
 	_check(G.place_reason("pole", Vector2i(11, 3)) == "", "поле на ріллі можна")
@@ -271,7 +295,7 @@ func _ready() -> void:
 	G.assign(int(G.people[0]["id"]), p2)
 	_check(G.workers(p2).size() == 1 and G.building_rate(p2) > 0.0, "люди працюють на новому полі")
 	# перенесення старого сейву (будівлі за типами)
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	var old := {}
 	for bt in G.BUILD:
 		old[bt] = {"level": 0, "ready": 0.0, "build_until": 0.0, "build_to": 0}
@@ -285,7 +309,7 @@ func _ready() -> void:
 	_check(G.people[0]["job"] == st and G.T(G.people[2]["job"]) == "kukhnia", "старий сейв: люди лишились на своїх роботах")
 	_check(G.max_level("hata") == 2 and G.first_of("pole") != "" and G.first_of("pasika") == "", "старий сейв: рівні збережено, незбудоване не з'явилось")
 	# характерник і корчування
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	var forest := Vector2i(-1, -1)
 	var grass := Vector2i(-1, -1)
 	for y in G.GRID.y:
@@ -309,7 +333,7 @@ func _ready() -> void:
 	G.save_game(); G.terrain_mods = {}; G.load_game()
 	_check(G.terrain_at(forest) == "." and G.terrain_at(grass) == "w" and G.khar_used == 1, "змінена земля зберігається")
 	# шляхи й митниці
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	_check(G.route_reason("kuchmanskyi") != "" and G.route_reason("solonyi") == "", "Кучманський шлях закритий для молодого козака")
 	G.res["honey"] = 30; G.res["pryp"] = 100
 	G.hire(0); G.hire(0)
@@ -332,7 +356,7 @@ func _ready() -> void:
 		g2 += 1
 	_check(got_customs and G.expeditions.is_empty(), "митниця зупинила валку, а після рішення вона повернулась")
 	# сіль у заготівлі
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	G.talers = 999; G.vplyv = 40
 	_build("zahotivlia"); G.advance(31 * 60)
 	G.assign(int(G.people[0]["id"]), S("zahotivlia"))
@@ -344,7 +368,7 @@ func _ready() -> void:
 	var used: float = f0 - G.res["fish"]
 	_check(G.res["pryp"] > used * 1.9 and G.res["salt"] < 10, "тараня з сіллю: риби %.1f -> припасів %.1f" % [used, G.res["pryp"]])
 	# пари
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	var w_hero = G.people[0]
 	var w_ostap = G.people[1]
 	var w_odarka = G.people[3]
@@ -377,7 +401,7 @@ func _ready() -> void:
 		if G.make_person("naimyt")["sex"] == "f": fem += 1
 	_check(fem > 5 and fem < 30, "на ярмарку наймаються й жінки (%d з 40)" % fem)
 	# дерево
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	_check(G.res["wood"] == 30.0, "на старті 30 дерева")
 	G.talers = 999; G.res["wood"] = 5
 	_check(G.build_block_reason(S("stavok")).begins_with("Бракує дерева"), "без дерева не будують: %s" % G.build_block_reason(S("stavok")))
@@ -405,7 +429,7 @@ func _ready() -> void:
 			if gc.x < 0 and G.terrain_at(c) == "." and G.occupied_by(c) == "": gc = c
 	_check(G.terraform(gc, "t") and G.terrain_at(gc) == "t", "характерник виростив ліс")
 	# наповнити одразу за червінці
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	_build("stavok"); G.advance(3 * 60)
 	G.assign(int(G.people[1]["id"]), S("stavok"))
 	G.collect(S("stavok"))
@@ -435,7 +459,7 @@ func _ready() -> void:
 	_check(mid.distance_to(mv.P(G.MAP["routes"]["solonyi"][-1])) < 1.0, "валка на півдорозі часу стоїть у кінці шляху")
 	mv.free()
 	# портрети: файл існує для кожного жителя, у жінки змінюється після весілля
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	var ok_p := true
 	for p in G.people:
 		if not ResourceLoader.exists("res://assets/portraits/%s.png" % G.portrait_key(p)): ok_p = false
@@ -451,7 +475,7 @@ func _ready() -> void:
 	G.hire(0)
 	_check(G.portrait_key(G.people[-1]) == face_before, "після найму обличчя те саме, що на ярмарку")
 	# рада: старшина, кандидати, ролі, угоди, підкуп, обіцянки, посади, честь
-	G.reset_save(); G.popups.clear()
+	G.reset_save(); G.popups.clear(); _start_kitchen()
 	_check(G.kurens.size() == 10 and G.npcs.size() == 12 and G.posts["kosh"] != "" and G.phase() == "between", "рада: 10 куренів, 12 старшин, кошовий є, між виборами")
 	_check(G.sway_reason("irkliiv", "talk").begins_with("Кампанія"), "між виборами курені не агітують")
 	# висування
