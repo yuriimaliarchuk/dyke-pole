@@ -1,0 +1,129 @@
+extends "res://scripts/ui_khutir.gd"
+## Вкладка «Люди»: жителі, пари, весілля.
+
+# ================= Люди =================
+
+func _people_sheet() -> void:
+	sheet_box.add_child(_title("Люди хутора: %d з %d" % [G.people.size(), G.housing()], 34))
+	sheet_box.add_child(_live(_rich("", 22), func():
+		var eat := G.home_count() * G.FOOD_PER_PERSON_H
+		var prod: float = G.kitchen_flow()[0]
+		var col := _hex(C_GOOD) if prod >= eat else _hex(C_BAD)
+		var lines: Array[String] = ["Лад: [b]%d[/b] (робота ×%.2f)" % [int(G.lad), G.lad_mult()]]
+		for e in G.lad_explain():
+			lines.append("[color=%s]• %s[/color]" % [_hex(C_GOOD) if e[1] else _hex(C_BAD), e[0]])
+		if not G.lad_history.is_empty():
+			var hist: Array[String] = []
+			for hh in G.lad_history:
+				hist.append("%s %+d" % [hh[0], int(hh[1])])
+			lines.append("[color=%s]Нещодавно: %s[/color]" % [_hex(C_MUTED), ", ".join(hist)])
+		lines.append("Харч: їдять [b]%.1f/год[/b], кухня варить [color=%s][b]%.1f/год[/b][/color]" % [eat, col, prod])
+		lines.append("Наймитів: %d, платня %d тал. на добу" % [G.naimyt_count(), int(G.naimyt_count() * G.WAGE_PER_DAY)])
+		return "\n".join(lines)))
+	sheet_box.add_child(_live(_rich("", 20), func(): return _stock_line(["honey"])))
+	sheet_box.add_child(_live(_button("", func(): G.feast()),
+		func(): return "Влаштувати гуляння (лад +%d) · %d тал., %d меду" % [int(G.FEAST_LAD), G.FEAST_COST_TALERS, G.FEAST_COST_HONEY],
+		func(): return G.feast_reason() != ""))
+	sheet_box.add_child(_live(_label("", 19, C_MUTED), func(): return G.feast_reason()))
+	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_title("Найняти людей", 28))
+	_hire_block(sheet_box, 3)
+	sheet_box.add_child(_label("Ще люди: козак із Січі (мапа → Січ, зі звання «Господар»), свати в округу (кнопка «Весілля…» у картці), а інколи хтось приходить сам.", 18, C_MUTED))
+	sheet_box.add_child(HSeparator.new())
+	sheet_box.add_child(_type_legend())
+	var pgrid := GridContainer.new()
+	pgrid.columns = 2
+	pgrid.add_theme_constant_override("h_separation", 14)
+	pgrid.add_theme_constant_override("v_separation", 14)
+	pgrid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sheet_box.add_child(pgrid)
+	for p in G.people:
+		var card := PanelContainer.new()
+		var tcol: Color = TYPE_COL[G.person_type(p)]
+		var cst := _style(Color("#3a2e21"), tcol, 10, 14, 12, 2)
+		cst.border_width_left = 8
+		card.add_theme_stylebox_override("panel", cst)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 14)
+		card.add_child(hb)
+		hb.add_child(_portrait(p, 104))
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 6)
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_child(v)
+		var name_l := _title(p["name"], 26, C_TEXT)
+		v.add_child(name_l)
+		var status: String = "у поході" if p["away"] else ("робота: " + G.B(p["job"])["name"].to_lower() if p["job"] != "" else "без роботи")
+		if G.is_sick(p):
+			status += " · [хворіє ще %s]" % G.fmt_time(float(p["sick_until"]) - G.clock)
+		if p["kind"] == "vorozhka":
+			v.add_child(_label("ворожка · не працює", 20, C_MUTED))
+			var vd := _label(G.PLACES["vorozhka"]["desc"], 20, Color("#d9c189"))
+			vd.add_theme_font_override("font", serif)
+			v.add_child(vd)
+			var vh := _label(G.lyho_hint(), 19, Color("#d9c189"))
+			vh.add_theme_font_override("font", serif)
+			v.add_child(vh)
+			_unwrap_width(v)
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pgrid.add_child(card)
+			continue
+		v.add_child(_label("%s · %s" % [G.kind_name(p["kind"], p.get("sex", "m")), status], 20, C_MUTED))
+		var sp = G.spouse_of(p)
+		if sp != null:
+			var who := "Дружина" if p.get("sex", "m") == "m" else "Чоловік"
+			var fam := "%s: %s" % [who, "ти" if sp["kind"] == "hero" else sp["name"]]
+			if G.spouse_away(p):
+				fam += " · [color=%s]чекає з дороги, робота ×%.1f[/color]" % [_hex(C_BAD), G.MISSING_MULT]
+			v.add_child(_rich(fam, 20))
+		if G.grieving(p):
+			v.add_child(_rich("[color=%s]У жалобі ще %s: робота ×%.1f[/color]" % [_hex(C_BAD), G.fmt_time(float(p["grief_until"]) - G.clock), G.GRIEF_MULT], 20))
+		if not p["away"] and p["job"] != "" and not G.on_shift(p):
+			v.add_child(_label("Постійний працівник: без настрою дня й утоми", 20, C_MUTED))
+		if not p["away"] and (p["job"] == "" or G.on_shift(p)):
+			var md: Dictionary = G.MOODS[p["mood"]]
+			var mood_col := _hex(C_GOOD) if float(md["mult"]) > 1.0 else (_hex(C_BAD) if float(md["mult"]) < 1.0 else _hex(C_TEXT))
+			var line := "Цієї зміни: [color=%s][b]%s[/b][/color]" % [mood_col, md["name"]]
+			if md["desc"] != "":
+				line += " — " + md["desc"]
+			if p["job"] != "" and G.fatigue_mult(p, p["job"]) < 1.0:
+				line += "\n[color=%s]Утома: %d-та зміна поспіль на цій роботі (×%.1f)[/color]" % [_hex(C_BAD), G.streak_for(p, p["job"]), G.fatigue_mult(p, p["job"])]
+			v.add_child(_rich(line, 20))
+		for t in p["traits"]:
+			v.add_child(_rich("[b]%s[/b] — %s" % [G.trait_name(t, p), G.TRAITS[t]["desc"]], 20))
+		var pid: int = int(p["id"])
+		var btns: Array = []
+		if p["job"] != "" and not p["away"]:
+			btns.append(_button("Зняти з роботи", func(): G.assign(pid, "")))
+		if G.is_single(p) and not p["away"]:
+			btns.append(_button("Весілля…", func(): _open_wedding(pid)))
+		if not btns.is_empty():
+			v.add_child(_row(btns))
+		_unwrap_width(v)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pgrid.add_child(card)
+
+
+func _open_wedding(pid: int) -> void:
+	var p = G.person_by_id(pid)
+	if p == null:
+		return
+	var choices: Array = []
+	var cost := "%d тал., %d меду" % [G.WEDDING_TALERS, G.WEDDING_HONEY]
+	for q in G.match_candidates(p):
+		var qid: int = int(q["id"])
+		var tr: Array[String] = []
+		for t in q["traits"]:
+			tr.append(G.trait_name(t, q))
+		var qn: String = "тобою" if q["kind"] == "hero" else q["name"]
+		choices.append({"text": "Побратися з %s · %s\n%s" % [qn, cost, ", ".join(tr)], "disabled": G.wedding_reason(p) != "",
+			"cb": func(): G.marry(pid, qid)})
+	if p.get("sex", "m") == "m":
+		var r := G.svaty_reason(p)
+		choices.append({"text": "Послати сватів в округу · %d тал., %d меду\n%s" % [G.SVATY_TALERS + G.WEDDING_TALERS, G.WEDDING_HONEY,
+			r if r != "" else "Молода прийде на хутір і займе місце в хаті"], "disabled": r != "", "cb": func(): G.send_svaty(pid)})
+	var who: String = "Тобі" if p["kind"] == "hero" else p["name"]
+	var txt := "%s час подумати про пару. Подружжя вдома піднімає лад, а весілля — свято на весь хутір (лад +%d).\n\nАле пам'ятай: коли один у дорозі, другий сумує, а якщо не повернеться — горе." % [who, int(G.WEDDING_LAD)]
+	if choices.is_empty():
+		txt += "\n\nВільних наречених на хуторі нема. Найми когось на ярмарку."
+	show_dialog("Весілля", txt, choices, true)
