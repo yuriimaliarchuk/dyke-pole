@@ -1983,7 +1983,7 @@ func _show_battle_choice(eid: int, test_enemy := "") -> void:
 	var text := "[color=#6b4a2a]Гонець від загону:[/color]\n\n%s\n\n[b]%s.[/b] %s\n\nНаших %d: %s. Як бити?" % [
 		ENEMY_INTRO[enemy], en["name"], en["desc"], party.size(), ", ".join(names)]
 	var choices: Array = []
-	for tac in ["tabor", "zasidka", "lob", "vohon"]:
+	for tac in ["zasidka", "lob", "vohon"]:
 		var tt: String = tac
 		var why := G.tactic_reason(eid, tac) if eid >= 0 else ""
 		var td: Dictionary = BattleSim.TACTICS[tac]
@@ -2035,7 +2035,10 @@ func _open_battle(eid: int, tac: String, test_enemy := "rozizd") -> void:
 	frame.add_child(_battle_view)
 	_battle_view.start(b)
 	_battle_view.finished.connect(_close_battle)
-	v.add_child(_label("Тапни свою ватагу (або картку внизу), тоді тапни землю — іти туди, ворога — атакувати.", 16, C_MUTED, false))
+	var hint := _label("Права кнопка — вибрати ватагу (Shift — додати; на телефоні тап по своїй або картка). Ліва: по землі — іти, по ворогу — атакувати. ⁍ і жовті цятки — патрони.", 15, C_MUTED, false)
+	hint.clip_text = true
+	hint.custom_minimum_size = Vector2(10, 0)
+	v.add_child(hint)
 	# картки ватаг
 	var cards := HBoxContainer.new()
 	cards.add_theme_constant_override("separation", 8)
@@ -2098,7 +2101,7 @@ func _update_battle_ui() -> void:
 			st = " · тікає" if live > 0 else " · розбита"
 		elif sq["order"] == "hold":
 			st = " · стоїть"
-		c.text = "%s%s %d/%d%s%s" % ["▶ " if sel else "", sq["name"], live, sq["men"].size(), " · ⁍%d" % b.ammo(sq) if b.ammo(sq) > 0 else "", st]
+		c.text = "%s%s %d/%d · ⁍%d%s" % ["▶ " if sel else "", sq["name"], live, sq["men"].size(), b.ammo(sq), st]
 		c.disabled = not b.active(sq) or b.done
 		c.add_theme_color_override("font_color", _battle_view.squad_color(sq).lightened(0.45) if not sel else C_GOLD)
 	var can_v := false

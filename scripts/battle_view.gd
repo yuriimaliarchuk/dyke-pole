@@ -1,6 +1,7 @@
 extends Control
 ## Ізометричне поле бою: дрібні фігурки ватаг, вози табору, постріли, вибір і накази.
-## Тап по своїй ватазі — вибрати; тап по землі — іти туди; тап по ворогу — атакувати.
+## Права кнопка — вибрати свою ватагу. Ліва: по землі — іти туди, по ворогу — атакувати,
+## по своїй ватазі — теж вибрати (на телефоні правої кнопки нема).
 
 signal finished
 signal selection_changed
@@ -33,12 +34,6 @@ func start(b) -> void:
 	_stones.clear()
 	for i in 6:
 		_stones.append({"pos": Vector2(rng.randf_range(60, 540), rng.randf_range(60, 540)), "r": rng.randf_range(14, 30)})
-	_wagons.clear()
-	if sim.tabor_r > 0.0:
-		var n := int(TAU * sim.tabor_r / 16.0)
-		for i in n:
-			var a := TAU * i / n
-			_wagons.append({"pos": sim.tabor_c + Vector2(cos(a), sin(a)) * sim.tabor_r, "a": a})
 	_ended = false
 	_end_t = 0.0
 	_seen_shots = 0
@@ -144,11 +139,22 @@ func _squad_at(w: Vector2) -> Variant:
 func _gui_input(ev: InputEvent) -> void:
 	if sim == null or sim.done:
 		return
-	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-		tap(ev.position)
-		accept_event()
+	if ev is InputEventMouseButton and ev.pressed:
+		if ev.button_index == MOUSE_BUTTON_LEFT:
+			tap(ev.position)
+			accept_event()
+		elif ev.button_index == MOUSE_BUTTON_RIGHT:
+			var sq = _squad_at(world(ev.position))
+			if sq != null and sq["side"] == 0:
+				if ev.shift_pressed and not int(sq["id"]) in selected:
+					selected.append(int(sq["id"]))
+					selection_changed.emit()
+				else:
+					select_only(int(sq["id"]))
+			accept_event()
 
 
+## Ліва кнопка або тап.
 func tap(screen: Vector2) -> void:
 	var w := world(screen)
 	var sq = _squad_at(w)
@@ -226,6 +232,14 @@ func _draw() -> void:
 	for sq in sim.squads:
 		if sim.active(sq):
 			_draw_banner(sq)
+	# патрони кожного бійця вибраних ватаг — жовті цятки над головою
+	for id in selected:
+		var sq = sim.squad_by_id(id)
+		for m in sim.live_men(sq):
+			var a := int(m["ammo"])
+			var p := iso(m["pos"]) + Vector2(-(a - 1) * 1.5, -17)
+			for j in mini(a, 6):
+				draw_circle(p + Vector2(j * 3.0, 0), 1.1, Color("#f2c94c"))
 	for s in sim.shots:
 		draw_line(iso(s["a"]) + Vector2(3, -7), iso(s["b"]) + Vector2(0, -6), Color(1.0, 0.85, 0.4, 0.85), 1.2)
 	for p in _puffs:
@@ -264,7 +278,7 @@ func _tint(c: Color, m: Dictionary) -> Color:
 func _draw_man(sq: Dictionary, m: Dictionary) -> void:
 	var f := iso(m["pos"])
 	var ph := float(m["ph"])
-	var sw := sin(ph) * 1.6 if not sim.done else 0.0
+	var sw := sin(ph) * 1.6 if m.get("moving", false) else 0.0
 	var dir := 1.0 if (iso(m["pos"] + sq["face"]) - f).x >= 0.0 else -1.0
 	var mounted: bool = sq["kind"] in ["rider", "nogai"]
 	draw_set_transform(f, 0.0, Vector2(1.0, 0.4))
@@ -347,7 +361,11 @@ func _draw_banner(sq: Dictionary) -> void:
 	var col := squad_color(sq)
 	draw_line(base, base + Vector2(0, -14), INK, 1.2)
 	draw_colored_polygon(PackedVector2Array([base + Vector2(0, -14), base + Vector2(10, -11), base + Vector2(0, -8)]), col)
-	if sq["side"] == 0:
+	var am: int = sim.ammo(sq)
+	var txt: String = sq["name"] if sq["side"] == 0 else ""
+	if float(sq["range"]) > 0.0:
+		txt += (" " if txt != "" else "") + "⁍%d" % am
+	if txt != "":
 		var sel: bool = int(sq["id"]) in selected
-		draw_string(get_theme_default_font(), base + Vector2(-40, -17), sq["name"], HORIZONTAL_ALIGNMENT_CENTER, 80, 14,
+		draw_string(get_theme_default_font(), base + Vector2(-60, -17), txt, HORIZONTAL_ALIGNMENT_CENTER, 120, 14,
 			Color("#fff4cc") if sel else Color("#3a2914"))

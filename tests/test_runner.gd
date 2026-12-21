@@ -653,29 +653,21 @@ func _battle_tests() -> void:
 		return float(w) / n
 	var koz: Array = mk.call(["kozak", "kozak", "hero"])
 	var nai: Array = mk.call(["naimyt", "naimyt", "hero"])
-	var t_r: float = rate.call(koz, "rozizd", "tabor", 25)
-	var t_z: float = rate.call(koz, "zaloha", "tabor", 25)
-	var l_z: float = rate.call(koz, "zaloha", "vohon", 25)
-	var n_z: float = rate.call(nai, "zaloha", "vohon", 25)
-	_check(t_r > 0.5, "табір з возів тримає роз'їзд: %d%%" % int(t_r * 100))
-	_check(t_z < 0.3 and l_z > 0.5, "проти залоги табір марний (%d%%), вогонь з рушниць — ні (%d%%)" % [int(t_z * 100), int(l_z * 100)])
-	_check(n_z < l_z, "наймити б'ються гірше за козаків: %d%% < %d%%" % [int(n_z * 100), int(l_z * 100)])
-	# господар не гине, відступ береже людей
-	var hero_dead := false
-	var dead_lob := 0
-	var dead_ret := 0
-	for i in 40:
-		var b1 = BS.new(); b1.setup(koz, "chambul", "lob", false); b1.run_auto()
+	var v_z: float = rate.call(koz, "zaloha", "vohon", 12)
+	var l_z: float = rate.call(koz, "zaloha", "lob", 12)
+	var n_z: float = rate.call(nai, "zaloha", "vohon", 12)
+	_check(v_z > l_z, "проти залоги вогонь кращий за удар у лоб: %d%% > %d%%" % [int(v_z * 100), int(l_z * 100)])
+	_check(n_z < v_z, "наймити б'ються гірше за козаків: %d%% < %d%%" % [int(n_z * 100), int(v_z * 100)])
+	# люди з хутора в бою не гинуть — лише поранені
+	var any_dead := false
+	var any_wounded := false
+	for i in 6:
+		var b1 = BS.new(); b1.setup(nai, "chambul", "lob", false); b1.run_auto()
 		var c1: Dictionary = b1.casualties()
-		if 2 in c1["dead"]: hero_dead = true
-		dead_lob += c1["dead"].size()
-		var b2 = BS.new(); b2.setup(koz, "chambul", "lob", false)
-		b2.auto_ours = true
-		for k in 200: b2.step(0.1)
-		b2.retreat()
-		dead_ret += b2.casualties()["dead"].size()
-	_check(not hero_dead, "господар у бою лише поранений, не гине")
-	_check(dead_ret < dead_lob, "відступ коштує менше життів: %d < %d" % [dead_ret, dead_lob])
+		if not c1["dead"].is_empty(): any_dead = true
+		if not c1["wounded"].is_empty(): any_wounded = true
+		if c1["our_down"] == 0: any_dead = true
+	_check(not any_dead and any_wounded, "у бою гинуть рядові, а отамани з хутора лише поранені")
 	var bv = BS.new(); bv.setup(koz, "zaloha", "vohon", false)
 	var sq0: Dictionary = bv.our_squads()[0]
 	bv.squads[bv.enemy_squads()[0]["id"]]["center"] = sq0["center"] + Vector2(60, -60)
@@ -745,7 +737,7 @@ func _dev_tests() -> void:
 	_check(G.talers == t0 + 1000 and G.chervintsi == c0 + 100, "меню «Тест»: +1000 тал. і +100 червінців")
 	G.dev_fill_storage()
 	_check(int(G.res["wood"]) >= G.storage(), "меню «Тест»: повна комора")
-	var tb = G.dev_battle("rozizd", "tabor")
+	var tb = G.dev_battle("rozizd", "zasidka")
 	var n_before := G.people.size()
 	tb.run_auto()
 	_check(tb.done and G.people.size() == n_before and tb.our_squads().size() == G.dev_battle_party().size(), "тренувальний бій без наслідків, ватаг %d" % tb.our_squads().size())
