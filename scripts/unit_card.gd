@@ -94,8 +94,20 @@ func _draw_deco() -> void:
 	var am: int = sim.ammo(sq)
 	_deco.draw_string(font, Vector2(w - 46, y + 13), "⁍%d" % am, HORIZONTAL_ALIGNMENT_RIGHT, 42, 12, Color("#f2c94c") if am > 0 else Color("#8a7a5a"))
 	var mo := clampf(float(sq["morale"]) / 100.0, 0.0, 1.0)
-	_deco.draw_rect(Rect2(4, y + 19, w - 8, 6), Color(0, 0, 0, 0.6))
-	_deco.draw_rect(Rect2(4, y + 19, (w - 8) * mo, 6), Color("#c0392b").lerp(Color("#5fb84a"), clampf(mo * 1.4, 0.0, 1.0)))
+	_deco.draw_rect(Rect2(4, y + 17, w - 8, 6), Color(0, 0, 0, 0.6))
+	_deco.draw_rect(Rect2(4, y + 17, (w - 8) * mo, 6), Color("#c0392b").lerp(Color("#5fb84a"), clampf(mo * 1.4, 0.0, 1.0)))
+	# втома — тонка смужка під духом (порожня — свіжі)
+	var fa := clampf(float(sq["fatigue"]) / 100.0, 0.0, 1.0)
+	if fa > 0.02:
+		_deco.draw_rect(Rect2(4, y + 25, (w - 8) * fa, 3), Color("#e8a33a") if fa < 0.75 else Color("#e05a2a"))
+	# тип ватаги — ярлик у куті портрета
+	var tag := "ГАР" if sq["gun"] else String(sim.UTYPES.get(sq["utype"], {"short": ""})["short"])
+	if tag != "":
+		_deco.draw_rect(Rect2(2, size.y - 48, 32, 15), Color(0.08, 0.06, 0.03, 0.85))
+		_deco.draw_string(font, Vector2(4, size.y - 36), tag, HORIZONTAL_ALIGNMENT_LEFT, 30, 11, Color("#f2e6b0"))
+	var fl: String = sim.fatigue_label(sq)
+	if fl != "" and not sq["routed"]:
+		_deco.draw_string(font, Vector2(w - 70, size.y - 36), fl, HORIZONTAL_ALIGNMENT_RIGHT, 66, 11, Color("#f0b060"))
 	# значки режимів (у верхньому правому куті портрета)
 	var ix := w - 16.0
 	var iy := 22.0

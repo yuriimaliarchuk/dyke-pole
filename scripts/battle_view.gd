@@ -32,6 +32,8 @@ var _box_to := Vector2.INF
 var _run_next := false
 var _pan_from := Vector2.INF
 var _touches := {}
+var _seen_cannon := 0
+var _rain_t := 0.0
 var _mid_shift := false
 
 
@@ -154,14 +156,18 @@ func _process(delta: float) -> void:
 	if fresh > 0:
 		Snd.play("shot")
 		for s in sim.shots.slice(maxi(0, sim.shots.size() - fresh)):
-			_puffs.append({"pos": s["a"], "t": 0.0})
+			_puffs.append({"pos": s["a"], "t": 0.0, "big": s.get("big", false)})
 	_seen_shots = sim.shot_count
 	if sim.melee_hits > _seen_hits and randf() < 0.15:
 		Snd.play("clash")
 	_seen_hits = sim.melee_hits
 	for p in _puffs:
 		p["t"] += delta
-	_puffs = _puffs.filter(func(p): return p["t"] < 1.6)
+	_puffs = _puffs.filter(func(p): return p["t"] < (3.0 if p.get("big", false) else 1.6))
+	if sim.cannon_hits > _seen_cannon:
+		Snd.play("cannon")
+	_seen_cannon = sim.cannon_hits
+	_rain_t += delta
 	for m in _marks:
 		m["t"] += delta
 	_marks = _marks.filter(func(m): return m["t"] < 0.8)
@@ -298,7 +304,14 @@ func _input(ev: InputEvent) -> void:
 	if sim == null or not is_visible_in_tree() or sim.done:
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
-		if ev.keycode == KEY_SPACE:
+		if sim.deploying and ev.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+			sim.begin()
+			get_viewport().set_input_as_handled()
+		elif sim.deploying and ev.keycode == KEY_T:
+			for id in selected:
+				sim.next_type(id)
+			get_viewport().set_input_as_handled()
+		elif ev.keycode == KEY_SPACE:
 			paused = not paused
 			get_viewport().set_input_as_handled()
 		elif ev.keycode == KEY_A and (ev.ctrl_pressed or ev.meta_pressed):
@@ -473,6 +486,16 @@ func _draw_ground(fs: float) -> void:
 	var F: float = sim.FIELD
 	draw_colored_polygon(PackedVector2Array([iso(Vector2(0, 0)), iso(Vector2(F, 0)), iso(Vector2(F, F)), iso(Vector2(0, F))]), Color("#c9b57c"))
 	_draw_hills()
+	for f in sim.forests:
+		var pts := PackedVector2Array()
+		for i in 24:
+			var a := TAU * i / 24.0
+			pts.append(iso(Vector2(f["c"]) + Vector2(cos(a), sin(a)) * float(f["r"])))
+		draw_colored_polygon(pts, Color(0.3, 0.42, 0.22, 0.75))
+	if not sim.river.is_empty():
+		draw_line(iso(sim.river["a"]), iso(sim.river["b"]), Color(0.35, 0.5, 0.62, 0.85), float(sim.river["w"]) * 2.0 * zoom)
+		for fd in sim.river["fords"]:
+			draw_circle(iso(fd), 22.0 * zoom, Color("#c9b57c"))
 	var tl := minf(4.0, 2.0 * zoom)
 	for t in _tufts:
 		var s := iso(t)
@@ -487,8 +510,36 @@ func _draw_ground(fs: float) -> void:
 				_draw_fallen(sq, m, fs)
 
 
+## Зона розстановки (поки бій не почався).
+func _draw_zone() -> void:
+	if not sim.deploying:
+		return
+	var cs: Array = sim.zone_corners()
+	var pts := PackedVector2Array()
+	for i in 4:
+		var a: Vector2 = cs[i]
+		var b: Vector2 = cs[(i + 1) % 4]
+		for k in 16:
+			pts.append(iso(a.lerp(b, k / 16.0)))
+	pts.append(pts[0])
+	draw_polyline(pts, Color(0.45, 0.85, 0.4, 0.9), 2.5, true)
+
+
+## Дощ: косі струмені поверх усього.
+func _draw_weather() -> void:
+	if sim.weather != "rain":
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	for i in 260:
+		var x := fmod(rng.randf() * size.x + _rain_t * 120.0, size.x)
+		var y := fmod(rng.randf() * size.y + _rain_t * (520.0 + rng.randf() * 120.0), size.y)
+		draw_line(Vector2(x, y), Vector2(x - 4, y + 14), Color(0.8, 0.85, 0.9, 0.35), 1.0)
+
+
 ## Під ногами: контури вибраних, лінії наказів, позначки, рамка вибору, лінія шикування.
 func _draw_orders() -> void:
+	_draw_zone()
 	for id in selected:
 		var sq = sim.squad_by_id(id)
 		_draw_footprint(sq, Color(1, 0.95, 0.6, 0.85))
@@ -535,6 +586,7 @@ func _draw_top(fs: float) -> void:
 	for p in _puffs:
 		var a := 1.0 - float(p["t"]) / 1.6
 		draw_circle(iso(p["pos"]) + Vector2(4, -8 - p["t"] * 8.0) * fs, (2.0 + p["t"] * 5.0) * fs, Color(0.93, 0.91, 0.87, 0.5 * a))
+	_draw_weather()
 	if paused and not sim.done:
 		draw_string(get_theme_default_font(), Vector2(size.x / 2.0 - 80, 44), "ПАУЗА", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(0.25, 0.15, 0.05, 0.85))
 

@@ -508,7 +508,7 @@ func dev_battle_party() -> Array:
 
 ## Набір для тренувального бою: [{"kind", "trait"}] і кількість ворожих ватаг. Порожній — люди з хутора.
 var dev_setup := {"units": [{"kind": "hero", "trait": ""}, {"kind": "kozak", "trait": ""}, {"kind": "kozak", "trait": "voiak"}, {"kind": "naimyt", "trait": ""}],
-	"enemy_n": 4, "osavul": false}
+	"enemy_n": 4, "osavul": false, "enemy": "zaloha", "weather": "auto", "cannon": true}
 
 const DEV_UNITS := [
 	["hero", "", "Господар"], ["kozak", "", "Козак"], ["kozak", "voiak", "Козак-вояк"],
@@ -535,7 +535,9 @@ func dev_battle(enemy: String, tac: String) -> Variant:
 	if dev_setup["units"].is_empty():
 		b.setup(dev_battle_party(), enemy, tac, war_death_mult() < 1.0)
 	else:
-		b.setup(dev_party(), enemy, tac, bool(dev_setup["osavul"]), int(dev_setup["enemy_n"]))
+		b.setup(dev_party(), String(dev_setup.get("enemy", enemy)), tac, bool(dev_setup["osavul"]), int(dev_setup["enemy_n"]),
+			{"weather": dev_setup.get("weather", "auto"), "deploy": true,
+			"unlocks": {"strilci": true, "kinnota": true, "harmata": bool(dev_setup.get("cannon", true))}})
 	return b
 
 
@@ -2840,7 +2842,8 @@ func expedition_by_id(eid: int) -> Variant:
 # ================= Бої =================
 
 const BattleSim = preload("res://scripts/battle.gd")
-const ENEMY_KINDS := ["zaloha"]   # кіннота ("rozizd", "chambul") поки відкладена
+const ENEMY_KINDS := ["zaloha", "zaloha", "rozizd", "chambul"]   # залога трапляється найчастіше
+const CANNON_POWDER := 20
 const VOHON_POWDER := 2          # додатковий порох на кожного для «вогню з рушниць»
 const WOUND_H := 24.0
 const WIN_MULT := 1.4
@@ -2866,18 +2869,31 @@ func tactic_reason(_eid: int, _tac: String) -> String:
 
 
 ## Створює бій для походу. Порох за «вогонь» береться одразу.
-func new_battle(eid: int, tac: String) -> Variant:
+## Що з хутора доступне в бою: стрільці (кузня 2), кіннота (варта 2), гармата (кузня 3 і порох).
+func battle_unlocks() -> Dictionary:
+	return {
+		"strilci": max_level("kuznia") >= 2,
+		"kinnota": max_level("varta") >= 2,
+		"harmata": max_level("kuznia") >= 3 and float(res["powder"]) >= CANNON_POWDER,
+	}
+
+
+func new_battle(eid: int, tac: String, deploy := true) -> Variant:
 	var e = expedition_by_id(eid)
 	if e == null or tactic_reason(eid, tac) != "":
 		return null
+	var un := battle_unlocks()
+	if un["harmata"]:
+		res["powder"] = float(res["powder"]) - CANNON_POWDER     # заряди для гармати
 	var b = BattleSim.new()
-	b.setup(battle_party(eid), e.get("enemy", "zaloha"), tac, war_death_mult() < 1.0)
+	b.setup(battle_party(eid), e.get("enemy", "zaloha"), tac, war_death_mult() < 1.0, -1,
+		{"weather": "auto", "unlocks": un, "deploy": deploy})
 	return b
 
 
 ## Бій без глядача: той самий розрахунок миттєво.
 func auto_battle(eid: int, tac: String) -> String:
-	var b = new_battle(eid, tac)
+	var b = new_battle(eid, tac, false)
 	if b == null:
 		return ""
 	b.run_auto()

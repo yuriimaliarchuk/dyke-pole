@@ -866,19 +866,46 @@ func _test_setup_open() -> void:
 		g.add_child(row)
 	var en := HBoxContainer.new()
 	en.add_theme_constant_override("separation", 8)
-	en.add_child(_label("Ворог — турецька залога, ватаг по 40 яничарів:", 18, C_MUTED, false))
+	en.add_child(_label("Ворожих ватаг:", 18, C_MUTED, false))
 	var em := _button("−", func():
 		setup["enemy_n"] = maxi(1, int(setup["enemy_n"]) - 1)
 		_test_setup_open(), int(setup["enemy_n"]) <= 1)
 	em.custom_minimum_size = Vector2(44, 44)
 	en.add_child(em)
-	en.add_child(_label("%d  (%d бійців)" % [int(setup["enemy_n"]), int(setup["enemy_n"]) * 40], 20, C_TEXT, false))
+	en.add_child(_label("%d  (%d бійців)" % [int(setup["enemy_n"]), int(setup["enemy_n"]) * int(BattleSim.ENEMIES[setup.get("enemy", "zaloha")]["squad"])], 20, C_TEXT, false))
 	var ep := _button("+", func():
 		setup["enemy_n"] = mini(12, int(setup["enemy_n"]) + 1)
 		_test_setup_open(), int(setup["enemy_n"]) >= 12)
 	ep.custom_minimum_size = Vector2(44, 44)
 	en.add_child(ep)
 	v.add_child(en)
+	var ek := HBoxContainer.new()
+	ek.add_theme_constant_override("separation", 8)
+	ek.add_child(_label("Ворог:", 18, C_MUTED, false))
+	for k in BattleSim.ENEMIES:
+		var kk: String = k
+		var eb := _button(("✓ " if setup.get("enemy", "zaloha") == k else "") + String(BattleSim.ENEMIES[k]["name"]), func():
+			setup["enemy"] = kk
+			_test_setup_open())
+		eb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ek.add_child(eb)
+	v.add_child(ek)
+	var wk := HBoxContainer.new()
+	wk.add_theme_constant_override("separation", 8)
+	wk.add_child(_label("Погода:", 18, C_MUTED, false))
+	for w in [["auto", "Як випаде"], ["clear", "Ясно"], ["rain", "Дощ"]]:
+		var ww: String = w[0]
+		var wb := _button(("✓ " if setup.get("weather", "auto") == ww else "") + String(w[1]), func():
+			setup["weather"] = ww
+			_test_setup_open())
+		wb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wk.add_child(wb)
+	var cb := _button(("✓ " if setup.get("cannon", true) else "") + "Гармата", func():
+		setup["cannon"] = not setup.get("cannon", true)
+		_test_setup_open())
+	cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wk.add_child(cb)
+	v.add_child(wk)
 	var tr_row := HBoxContainer.new()
 	tr_row.add_theme_constant_override("separation", 8)
 	var os := _button(("✓ " if setup["osavul"] else "") + "Осавул (менше поранених)", func():
@@ -898,7 +925,7 @@ func _test_setup_open() -> void:
 	var start := _button("До бою!", func():
 		_test_ui.queue_free()
 		_test_ui = null
-		_open_battle(-1, "", "zaloha"), units.is_empty())
+		_open_battle(-1, "", String(setup.get("enemy", "zaloha"))), units.is_empty())
 	start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	start.add_theme_color_override("font_color", C_GOLD)
 	go.add_child(start)
@@ -2095,7 +2122,11 @@ func _show_battle_choice(eid: int, test_enemy := "") -> void:
 		names.append("ти сам" if p["kind"] == "hero" else p["name"])
 	var text := "[color=#6b4a2a]Гонець від загону:[/color]\n\n%s\n\n[b]%s.[/b] %s\n\nНаших %d: %s." % [
 		ENEMY_INTRO[enemy], en["name"], en["desc"], party.size(), ", ".join(names)]
-	var choices: Array = [{"text": "До бою! (командуєш сам)", "cb": func(): _open_battle(eid, "", enemy)}]
+	if eid >= 0:
+		var un := G.battle_unlocks()
+		text += "\n\n[color=#6b4a2a]З хутора:[/color] стрільці %s (кузня 2-го рівня), кіннота %s (варта 2-го рівня), гармата %s (кузня 3-го рівня і %d пороху)." % [
+			"✓" if un["strilci"] else "✗", "✓" if un["kinnota"] else "✗", "✓" if un["harmata"] else "✗", G.CANNON_POWDER]
+	var choices: Array = [{"text": "До бою! (розставиш і командуєш сам)", "cb": func(): _open_battle(eid, "", enemy)}]
 	if eid >= 0:
 		choices.append({"text": "Бій без мене (одразу результат)", "cb": func():
 			var res := G.auto_battle(eid, "")
@@ -2191,7 +2222,10 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	_battle_btns = {
 		"volley": _button("Залп!", func():
 			for id in sel_ids.call():
-				b.volley(id)),
+				if b.deploying:
+					b.next_type(id)
+				else:
+					b.volley(id)),
 		"fire": _button("За готовністю", func():
 			var on: bool = not _all_selected(b, "fire_at_will")
 			for id in sel_ids.call():
@@ -2204,7 +2238,11 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 			for id in sel_ids.call():
 				b.order_hold(id)),
 		"charge": _button("Усі в атаку", func(): b.attack_all()),
-		"pause": _button("Пауза", func(): _battle_view.paused = not _battle_view.paused),
+		"pause": _button("Пауза", func():
+			if b.deploying:
+				b.begin()
+			else:
+				_battle_view.paused = not _battle_view.paused),
 		"retreat": _button("Відступ", func(): b.retreat()),
 		"skip": _button("Бій без мене", func():
 			b.run_auto()
@@ -2225,7 +2263,10 @@ func _update_battle_ui() -> void:
 	var b = _battle_view.sim
 	_battle_hint.text = "ЛКМ — вибрати (Shift — додати, рамка, 1–9, Ctrl+A). ПКМ — іти / атакувати, двічі — бігом, протягнути — лінія. F — за готовністю, R — рукопашна, V — залп, H — стояти, пробіл — пауза. Колесо, WASD, Q/E — камера."
 	_battle_status.text = "Наші %d/%d · Вороги %d/%d" % [b.alive(0).size(), b.total(0), b.alive(1).size(), b.total(1)]
-	_battle_log.text = b.log[-1] if not b.log.is_empty() else "Ворог на виду."
+	if b.deploying:
+		_battle_log.text = "Розстановка: розстав ватаги в зеленій зоні, обери тип (кнопка «Тип»), потім «До бою!» (Enter)." + ("  ☂ Дощ: порох мокне." if b.weather == "rain" else "")
+	else:
+		_battle_log.text = ("☂ " if b.weather == "rain" else "") + (b.log[-1] if not b.log.is_empty() else "Ворог на виду.")
 	for id in _battle_cards:
 		_battle_cards[id].refresh()
 		_battle_cards[id].disabled = not b.active(b.squad_by_id(id)) or b.done
@@ -2237,14 +2278,26 @@ func _update_battle_ui() -> void:
 		cd = maxf(cd, float(b.squad_by_id(id)["volley_cd"]))
 	_battle_btns["volley"].disabled = b.done or not can_v
 	_battle_btns["volley"].text = "Залп!" if can_v or cd <= 0.0 else "Залп · %d" % ceili(cd)
-	_battle_btns["hold"].disabled = b.done or _battle_view.selected.is_empty()
+	if b.deploying:
+		var multi := false
+		for id in _battle_view.selected:
+			if b.types_for(b.squad_by_id(id)).size() > 1:
+				multi = true
+		var tname := ""
+		if _battle_view.selected.size() == 1:
+			var sq0 = b.squad_by_id(_battle_view.selected[0])
+			tname = String(BattleSim.UTYPES.get(sq0["utype"], {"name": "Гармата"})["name"])
+		_battle_btns["volley"].text = ("Тип: %s ▸" % tname) if tname != "" else "Тип ватаги ▸"
+		_battle_btns["volley"].disabled = not multi
+		_battle_btns["volley"].tooltip_text = String(BattleSim.UTYPES.get(b.squad_by_id(_battle_view.selected[0])["utype"], {"desc": ""})["desc"]) if _battle_view.selected.size() == 1 else ""
+	_battle_btns["hold"].disabled = b.done or _battle_view.selected.is_empty() or b.deploying
 	var none: bool = _battle_view.selected.is_empty()
 	_battle_btns["fire"].text = ("✓ " if _all_selected(b, "fire_at_will") else "✗ ") + "За готовністю"
 	_battle_btns["fire"].disabled = b.done or none
 	_battle_btns["melee"].text = ("✓ " if _all_selected(b, "melee_mode") else "") + "Рукопашна"
 	_battle_btns["melee"].disabled = b.done or none
-	_battle_btns["charge"].disabled = b.done
-	_battle_btns["pause"].text = "Далі ▶" if _battle_view.paused else "Пауза"
+	_battle_btns["charge"].disabled = b.done or b.deploying
+	_battle_btns["pause"].text = "До бою! ▶" if b.deploying else ("Далі ▶" if _battle_view.paused else "Пауза")
 	_battle_btns["pause"].disabled = b.done
 	_battle_btns["retreat"].disabled = b.done
 	_battle_btns["skip"].disabled = b.done

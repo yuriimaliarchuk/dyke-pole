@@ -10,6 +10,9 @@ const ATLAS := preload("res://assets/battle/units.png")
 const CORPSES := preload("res://assets/battle/corpses.png")
 const TUFT := preload("res://assets/battle/tuft.png")
 const BLOB := preload("res://assets/battle/blob.png")
+const RIDERS := preload("res://assets/battle/riders.png")
+const RIDERS_DEAD := preload("res://assets/battle/riders_dead.png")
+const TREES := preload("res://assets/battle/trees.png")
 
 const SPRITE_SHADER := """
 shader_type spatial;
@@ -57,6 +60,11 @@ var _dist := 140.0
 var _units_mm: MultiMesh
 var _dead_mm: MultiMesh
 var _blob_mm: MultiMesh
+var _riders_mm: MultiMesh
+var _rdead_mm: MultiMesh
+var _rdead_done := 0
+var _guns := {}           # id ватаги → Node3D гармати
+var _root3: Node3D
 var _dead_done := 0
 
 
@@ -86,8 +94,9 @@ func _build_world() -> void:
 	# небо, туман, світло
 	var env := Environment.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color("#6f9ccc")
-	sky_mat.sky_horizon_color = Color("#d9ceb0")
+	var rain: bool = sim.weather == "rain"
+	sky_mat.sky_top_color = Color("#6f9ccc") if not rain else Color("#6d7680")
+	sky_mat.sky_horizon_color = Color("#d9ceb0") if not rain else Color("#a6a8a4")
 	sky_mat.ground_horizon_color = Color("#d8c690")
 	sky_mat.ground_bottom_color = Color("#a8925a")
 	var sky := Sky.new()
@@ -98,7 +107,9 @@ func _build_world() -> void:
 	env.ambient_light_energy = 0.55
 	env.fog_enabled = true
 	env.fog_light_color = Color("#d9cca6")
-	env.fog_density = 0.0011
+	env.fog_density = 0.0011 if not rain else 0.004
+	if rain:
+		env.fog_light_color = Color("#9fa4a6")
 	env.fog_sky_affect = 0.3
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var we := WorldEnvironment.new()
@@ -106,11 +117,16 @@ func _build_world() -> void:
 	root.add_child(we)
 	var sun := DirectionalLight3D.new()
 	sun.rotation = Vector3(deg_to_rad(-48), deg_to_rad(-35), 0)
-	sun.light_energy = 1.3
+	sun.light_energy = 1.3 if not rain else 0.6
 	sun.light_color = Color("#fff1d6")
 	root.add_child(sun)
 	root.add_child(_terrain())
 	root.add_child(_grass())
+	_root3 = root
+	if not sim.forests.is_empty():
+		root.add_child(_trees())
+	if not sim.river.is_empty():
+		root.add_child(_water())
 	_blob_mm = _mm_flat(BLOB, Vector2(1.3, 0.8), true)
 	root.add_child(_mm_node(_blob_mm))
 	_dead_mm = _mm_sprite(CORPSES, Vector2(1.0, 3.0), Vector2(1.9, 1.1), false, 0.75)
@@ -120,6 +136,19 @@ func _build_world() -> void:
 	_dead_done = 0
 	_units_mm = _mm_sprite(ATLAS, Vector2(4.0, 3.0), Vector2(1.1, 1.95), true, 1.0)
 	root.add_child(_mm_node(_units_mm))
+	_riders_mm = _mm_sprite(RIDERS, Vector2(4.0, 3.0), Vector2(2.5, 2.5), true, 1.0)
+	root.add_child(_mm_node(_riders_mm))
+	_rdead_mm = _mm_sprite(RIDERS_DEAD, Vector2(1.0, 3.0), Vector2(2.6, 1.3), false, 0.75)
+	root.add_child(_mm_node(_rdead_mm))
+	_rdead_mm.instance_count = sim.total(0) + sim.total(1)
+	_rdead_mm.visible_instance_count = 0
+	_rdead_done = 0
+	_guns = {}
+	for sq in sim.squads:
+		if sq["gun"]:
+			var g := _cannon_model()
+			root.add_child(g)
+			_guns[int(sq["id"])] = g
 	cam3 = Camera3D.new()
 	cam3.fov = 50.0
 	cam3.far = 900.0
@@ -146,6 +175,10 @@ func _terrain() -> MeshInstance3D:
 			var v := noise.get_noise_2d(p.x, p.y)
 			var col := Color("#9c8f4e").lerp(Color("#7d7a3c"), clampf(0.5 + v, 0.0, 1.0) * 0.7)
 			col = col.lerp(Color("#b8a565"), clampf(h / 30.0, 0.0, 0.6))
+			if h < -1.0:
+				col = col.lerp(Color("#5e5a30"), clampf(-h / 10.0, 0.0, 0.6))     # балка, береги
+			if sim.in_forest(p):
+				col = col.lerp(Color("#55633a"), 0.6)
 			row.append([Vector3(p.x * S, h * HS, p.y * S), col, Vector2(p.x, p.y) / 40.0])
 		grid.append(row)
 	for j in n:
@@ -175,6 +208,104 @@ func _terrain() -> MeshInstance3D:
 	mat.albedo_texture = tex
 	mi.material_override = mat
 	return mi
+
+
+## Гаї: дерева-спрайти по колу кожного гаю.
+func _trees() -> MultiMeshInstance3D:
+	var mm := _mm_sprite(TREES, Vector2(2.0, 1.0), Vector2(4.5, 9.0), true, 0.9)
+	var pts: Array = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for f in sim.forests:
+		var r: float = f["r"]
+		var n := int(r * r / 90.0)
+		for i in n:
+			var a := rng.randf() * TAU
+			var d := sqrt(rng.randf()) * r
+			pts.append([Vector2(f["c"]) + Vector2(cos(a), sin(a)) * d, rng.randi() % 2, rng.randf_range(0.75, 1.3)])
+	mm.instance_count = pts.size()
+	for i in pts.size():
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * float(pts[i][2])), to3(pts[i][0], -0.1)))
+		mm.set_instance_color(i, Color.WHITE)
+		mm.set_instance_custom_data(i, Color(0, float(pts[i][1]), 0, 0))
+	return _mm_node(mm)
+
+
+## Річка: смуга води вздовж русла, з розривами на бродах.
+func _water() -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var a: Vector2 = sim.river["a"]
+	var b: Vector2 = sim.river["b"]
+	var w: float = float(sim.river["w"]) * 1.15
+	var dir := (b - a).normalized()
+	var nrm := dir.orthogonal()
+	var L := a.distance_to(b)
+	var stp := 12.0
+	var x := 0.0
+	while x < L:
+		var p0 := a + dir * x
+		var p1 := a + dir * minf(x + stp, L)
+		x += stp
+		if sim.near_ford((p0 + p1) / 2.0):
+			continue
+		var y := -0.35
+		var q := [Vector3((p0 - nrm * w).x * S, y, (p0 - nrm * w).y * S), Vector3((p0 + nrm * w).x * S, y, (p0 + nrm * w).y * S),
+			Vector3((p1 + nrm * w).x * S, y, (p1 + nrm * w).y * S), Vector3((p1 - nrm * w).x * S, y, (p1 - nrm * w).y * S)]
+		for k in [0, 1, 2, 0, 2, 3]:
+			st.add_vertex(q[k])
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.32, 0.45, 0.55, 0.85)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness = 0.15
+	m.metallic_specular = 0.8
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	return mi
+
+
+## Гармата: ствол на лафеті з двома колесами (прості 3D-тіла).
+func _cannon_model() -> Node3D:
+	var g := Node3D.new()
+	var iron := StandardMaterial3D.new()
+	iron.albedo_color = Color("#3a3a3e")
+	iron.metallic = 0.6
+	iron.roughness = 0.4
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color("#6a4a2a")
+	var barrel := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.16
+	cyl.bottom_radius = 0.24
+	cyl.height = 2.4
+	cyl.material = iron
+	barrel.mesh = cyl
+	barrel.rotation = Vector3(deg_to_rad(80), 0, 0)
+	barrel.position = Vector3(0, 0.9, -0.3)
+	g.add_child(barrel)
+	var carriage := MeshInstance3D.new()
+	var bx := BoxMesh.new()
+	bx.size = Vector3(0.5, 0.3, 2.2)
+	bx.material = wood
+	carriage.mesh = bx
+	carriage.position = Vector3(0, 0.55, 0.4)
+	carriage.rotation = Vector3(deg_to_rad(-12), 0, 0)
+	g.add_child(carriage)
+	for sx in [-0.45, 0.45]:
+		var wh := MeshInstance3D.new()
+		var wc := CylinderMesh.new()
+		wc.top_radius = 0.55
+		wc.bottom_radius = 0.55
+		wc.height = 0.12
+		wc.material = wood
+		wh.mesh = wc
+		wh.rotation = Vector3(0, 0, deg_to_rad(90))
+		wh.position = Vector3(sx, 0.55, -0.1)
+		g.add_child(wh)
+	return g
 
 
 func _sprite_material(tex: Texture2D, grid: Vector2, billboard: bool, shade: float) -> ShaderMaterial:
@@ -361,9 +492,22 @@ func _process(delta: float) -> void:
 ## Перекладає бійців із симуляції в 3D: живі — спрайти з кадром, полеглі — лежать на землі.
 func _sync_units() -> void:
 	var live: Array = []
+	var mounted: Array = []
 	for sq in sim.squads:
 		for m in sim.live_men(sq):
-			live.append([m, sq])
+			if sq["cav"]:
+				mounted.append([m, sq])
+			else:
+				live.append([m, sq])
+	_sync_riders(mounted)
+	for id in _guns:
+		var gsq = sim.squad_by_id(id)
+		var g: Node3D = _guns[id]
+		g.visible = sim.active(gsq) or not sim.live_men(gsq).is_empty()
+		var f: Vector2 = gsq["face"]
+		var gp: Vector2 = Vector2(gsq["center"]) + f * (sim.half_d(gsq) + 3.0)
+		g.position = to3(gp)
+		g.rotation = Vector3(0, atan2(-f.x, -f.y), 0)
 	if _units_mm.instance_count < live.size():
 		_units_mm.instance_count = live.size() + 64
 		_blob_mm.instance_count = _units_mm.instance_count
@@ -392,6 +536,15 @@ func _sync_units() -> void:
 		for m in sq["men"]:
 			if m["down"] and not m.get("_corpse", false):
 				m["_corpse"] = true
+				if sq["cav"]:
+					if _rdead_done < _rdead_mm.instance_count:
+						var rr := _rider_row(sq)
+						_rdead_mm.set_instance_transform(_rdead_done, Transform3D(Basis(Vector3.UP, randf() * TAU), to3(m["pos"], 0.3)))
+						_rdead_mm.set_instance_color(_rdead_done, _cloth(sq))
+						_rdead_mm.set_instance_custom_data(_rdead_done, Color(0, 0, rr, 0))
+						_rdead_done += 1
+						_rdead_mm.visible_instance_count = _rdead_done
+					continue
 				if _dead_done >= _dead_mm.instance_count:
 					continue
 				var row := 2 if sq["kind"] == "janissary" else (1 if sq["kind"] == "naimyt" else 0)
@@ -401,6 +554,34 @@ func _sync_units() -> void:
 				_dead_mm.set_instance_custom_data(_dead_done, Color(0, 0, row, 0))
 				_dead_done += 1
 				_dead_mm.visible_instance_count = _dead_done
+
+
+func _rider_row(sq: Dictionary) -> int:
+	match sq["kind"]:
+		"rider": return 1
+		"nogai": return 2
+	return 0
+
+
+func _sync_riders(list: Array) -> void:
+	if _riders_mm.instance_count < list.size():
+		_riders_mm.instance_count = list.size() + 32
+	_riders_mm.visible_instance_count = list.size()
+	for i in list.size():
+		var m: Dictionary = list[i][0]
+		var sq: Dictionary = list[i][1]
+		var ph := float(m["ph"])
+		var frame := 0
+		if sq["engaged"] and sin(ph * 1.3) > 0.2:
+			frame = 3
+		elif m.get("moving", false) or sq["routed"]:
+			frame = 1 + (int(ph / PI) % 2)
+		var f: Vector2 = sq["face"]
+		if sq["routed"]:
+			f = -f
+		_riders_mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, to3(m["pos"])))
+		_riders_mm.set_instance_color(i, _cloth(sq))
+		_riders_mm.set_instance_custom_data(i, Color(atan2(f.y, f.x), frame, _rider_row(sq), float(m["flash"]) * 3.0))
 
 
 func _cloth(sq: Dictionary) -> Color:
@@ -429,14 +610,18 @@ func _draw_top(fs: float) -> void:
 		if sim.active(sq):
 			_draw_banner(sq, fs)
 	for sh in sim.shots:
-		var a := _p3(to3(sh["a"], 1.4))
-		var b := _p3(to3(sh["b"], 1.2))
-		draw_line(a, b, Color(1.0, 0.85, 0.4, 0.8), 1.2)
+		var big: bool = sh.get("big", false)
+		var a := _p3(to3(sh["a"], 1.0 if big else 1.4))
+		var b := _p3(to3(sh["b"], 0.6 if big else 1.2))
+		draw_line(a, b, Color(0.2, 0.18, 0.16, 0.9) if big else Color(1.0, 0.85, 0.4, 0.8), 3.0 if big else 1.2)
 	for p in _puffs:
-		var k := 1.0 - float(p["t"]) / 1.6
+		var big: bool = p.get("big", false)
+		var dur := 3.0 if big else 1.6
+		var k := 1.0 - float(p["t"]) / dur
 		var c := to3(p["pos"], 1.5 + float(p["t"]) * 1.2)
-		var r := (_p3(c + Vector3(0.4 + float(p["t"]) * 1.2, 0, 0)) - _p3(c)).length()
-		draw_circle(_p3(c), clampf(r, 1.5, 40.0), Color(0.93, 0.91, 0.87, 0.5 * k))
+		var r := (_p3(c + Vector3((1.5 if big else 0.4) + float(p["t"]) * (2.5 if big else 1.2), 0, 0)) - _p3(c)).length()
+		draw_circle(_p3(c), clampf(r, 1.5, 90.0), Color(0.93, 0.91, 0.87, (0.65 if big else 0.5) * k))
+	_draw_weather()
 	if paused and not sim.done:
 		draw_string(get_theme_default_font(), Vector2(size.x / 2.0 - 80, 44), "ПАУЗА", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(1, 0.95, 0.8, 0.95))
 

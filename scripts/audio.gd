@@ -3,10 +3,10 @@ extends Node
 ## Налаштування (музика/звуки увімк.) зберігаються окремо від сейву гри.
 
 const MUSIC := ["music_khutir", "music_duma"]
-const SFX := ["click", "collect", "coin", "build", "built", "event", "wedding", "sad", "shot", "clash", "battle"]
+const SFX := ["click", "collect", "coin", "build", "built", "event", "wedding", "sad", "shot", "clash", "battle", "cannon"]
 const MUSIC_DB := -9.0
 const SFX_DB := {"click": -14.0, "collect": -6.0, "coin": -8.0, "build": -6.0, "built": -4.0,
-	"event": -4.0, "wedding": -4.0, "sad": -4.0, "shot": -10.0, "clash": -14.0, "battle": -4.0}
+	"event": -4.0, "wedding": -4.0, "sad": -4.0, "shot": -10.0, "clash": -14.0, "battle": -4.0, "cannon": -3.0}
 const SETTINGS := "user://settings.cfg"
 
 var music_on := true

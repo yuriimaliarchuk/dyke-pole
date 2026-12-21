@@ -716,6 +716,7 @@ func _battle_tests() -> void:
 	# пагорби: з висоти б'ють сильніше, ворог шле крайні ватаги у фланг
 	var bh = BS.new(); bh.setup(koz, "zaloha", "lob", false, 5)
 	bh.hills = [{"c": Vector2(300, 300), "r": 80.0, "h": 20.0}]
+	bh.ravine = {}; bh.river = {}; bh.forests = []
 	_check(bh.height(Vector2(300, 300)) > 19.0 and bh.height(Vector2(600, 600)) < 0.5 and bh.height_bonus(Vector2(300, 300), Vector2(500, 500)) > 1.2, "пагорб: висота й перевага згори")
 	var roles: Array = bh.enemy_squads().map(func(x): return x["role"])
 	_check(roles.count("flank") == 2 and roles.count("reserve") == 1, "ворог: дві ватаги у фланг, одна в резерві, решта — лінія")
@@ -795,7 +796,97 @@ func _dev_tests() -> void:
 	var am0: int = bf2.ammo(u2)
 	for st in 25: bf2.step(0.2)
 	_check(bf2.live_men(u2).all(func(m): return int(m["ammo"]) == bf2.AMMO) and (u2["engaged"] or bf2.live_men(e2).size() < e2["men"].size()), "рукопашна: біжать у шаблі, набоїв не витрачають")
+	_battle_tests2()
 	var tb = G.dev_battle("zaloha", "")
 	var n_before := G.people.size()
 	tb.run_auto()
-	_check(tb.done and G.people.size() == n_before and tb.our_squads().size() == G.dev_setup["units"].size() and tb.enemy_squads().size() == int(G.dev_setup["enemy_n"]), "тренувальний бій за набором: наших %d, ворожих %d, без наслідків" % [tb.our_squads().size(), tb.enemy_squads().size()])
+	_check(tb.done and G.people.size() == n_before and tb.our_squads().size() == G.dev_setup["units"].size() + (1 if G.dev_setup.get("cannon", true) else 0) and tb.enemy_squads().size() == int(G.dev_setup["enemy_n"]), "тренувальний бій за набором: наших %d, ворожих %d, без наслідків" % [tb.our_squads().size(), tb.enemy_squads().size()])
+
+
+## Розстановка, втома, типи ватаг, гармата, місцевість, дощ, кіннота.
+func _battle_tests2() -> void:
+	var BS2 = load("res://scripts/battle.gd")
+	var koz3: Array = [{"kind": "kozak", "traits": [], "id": 0}, {"kind": "kozak", "traits": [], "id": 1}, {"kind": "hero", "traits": [], "id": 2}, {"kind": "naimyt", "traits": [], "id": 3}]
+	# розстановка
+	var bd = BS2.new(); bd.setup(koz3, "zaloha", "", false, -1, {"deploy": true, "unlocks": {"strilci": true, "kinnota": true, "harmata": true}})
+	var s0: Dictionary = bd.our_squads()[0]
+	bd.order_move(s0["id"], Vector2(700, 200))
+	_check(bd.deploying and bd.in_zone(s0["center"]) and s0["order"] == "idle", "розстановка: ватага одразу стає на місце, але лише в своїй зоні")
+	for k in 20: bd.step(0.2)
+	_check(bd.t == 0.0, "на розстановці час стоїть")
+	_check(bd.set_type(s0["id"], "strilci") and bd.ammo(s0) == 40 * 5 and float(s0["range"]) > 130.0, "стрільці: по 5 зарядів, б'ють далі")
+	_check(bd.set_type(s0["id"], "rubaky") and not bd.has_ranged(s0) and float(s0["atk"]) > 4.0, "рубаки: без рушниць, сильніші в шаблях")
+	_check(bd.set_type(s0["id"], "kinnota") and s0["cav"] and float(s0["speed"]) > 25.0, "кіннота: на конях, швидка")
+	var nai_sq: Dictionary = bd.our_squads()[3]
+	_check(not bd.set_type(nai_sq["id"], "kinnota"), "наймити не сідають на коней")
+	var gun: Dictionary = bd.our_squads()[4]
+	_check(gun["gun"] and bd.ammo(gun) == bd.CANNON_SHOTS, "гармата в загоні, %d ядер" % bd.CANNON_SHOTS)
+	bd.begin()
+	_check(not bd.deploying, "«До бою!» — розстановка скінчилась")
+	var bl = BS2.new(); bl.setup(koz3, "zaloha", "", false, -1, {"unlocks": {"strilci": false, "kinnota": false, "harmata": false}})
+	_check(bl.types_for(bl.our_squads()[0]) == ["kozaky", "rubaky"] and bl.our_squads().size() == 4, "без кузні й варти — лише козаки й рубаки, без гармати")
+	# втома
+	var bf = BS2.new(); bf.setup(koz3, "zaloha", "", false); bf.hills = []; bf.forests = []; bf.river = {}; bf.ravine = {}
+	var fs: Dictionary = bf.our_squads()[0]
+	bf.order_move(fs["id"], fs["center"] + Vector2(-150, 150)); fs["run"] = true
+	for k in 40: bf.step(0.2)
+	var tired: float = fs["fatigue"]
+	_check(tired > 10.0, "біг втомлює: %d" % int(tired))
+	fs["fatigue"] = 90.0
+	_check(bf.fat_mult(fs) < 0.75 and bf.fatigue_label(fs) == "виснажені", "виснажені б'ють і ходять слабше (×%.2f)" % bf.fat_mult(fs))
+	fs["order"] = "hold"; fs["moved"] = 0.0
+	for k in 30: bf.step(0.2)
+	_check(float(fs["fatigue"]) < 90.0, "відпочинок знімає втому")
+	# місцевість
+	var bt = BS2.new(); bt.setup(koz3, "zaloha", "", false)
+	bt.forests = [{"c": Vector2(450, 450), "r": 60.0}]
+	var mid := Vector2(450, 450)
+	bt.river = {"a": mid - bt.LINE_DIR * 800.0, "b": mid + bt.LINE_DIR * 800.0, "w": 16.0, "fords": [mid + bt.LINE_DIR * 200.0]}
+	_check(bt.terrain_speed(Vector2(450, 450)) < 0.5, "у воді майже стоять")
+	_check(bt.terrain_speed(mid + bt.LINE_DIR * 200.0) > 0.8, "брід — переходять нормально")
+	_check(bt.in_forest(Vector2(460, 460)), "гай на мапі")
+	var e0: Dictionary = bt.enemy_squads()[0]
+	var u0: Dictionary = bt.our_squads()[0]
+	e0["center"] = Vector2(460, 460); e0["hidden"] = true
+	u0["center"] = Vector2(460, 560); u0["face"] = Vector2(0, -1)
+	_check(not bt.in_sight(u0, e0), "ворога в гаю не видно здалеку")
+	e0["center"] = Vector2(460, 520)
+	_check(bt.in_sight(u0, e0), "зблизька в гаю видно")
+	# дощ: рушниці осікаються
+	var hits := [0, 0]
+	for k in 2:
+		for rep in 3:
+			var br = BS2.new(); br.setup([{"kind": "kozak", "traits": [], "id": 0}], "zaloha", "", false, 1, {"weather": "rain" if k == 1 else "clear"})
+			var us: Dictionary = br.our_squads()[0]
+			var them: Dictionary = br.enemy_squads()[0]
+			them["center"] = Vector2(us["center"]) + Vector2(60, -60); br._place(them)
+			for m in us["men"]: m["ammo"] = 30
+			for sh in 300:
+				br._fire(us, br.live_men(us)[0], them, 1.0)
+				if br.live_men(them).is_empty(): break
+			hits[k] += them["men"].size() - br.live_men(them).size()
+	_check(hits[1] < hits[0], "під дощем влучають менше: %d < %d" % [hits[1], hits[0]])
+	# гармата: одне ядро — кілька загиблих
+	var bg = BS2.new(); bg.setup(koz3, "zaloha", "", false, -1, {"weather": "clear", "unlocks": {"strilci": true, "kinnota": true, "harmata": true}})
+	var gs: Dictionary = bg.our_squads()[4]
+	var gt: Dictionary = bg.enemy_squads()[0]
+	var killed := 0
+	for k in 10:
+		var before: int = bg.live_men(gt).size()
+		bg._cannon(gs, gt)
+		killed += before - bg.live_men(gt).size()
+	_check(killed >= 12 and bg.ammo(gs) == bg.CANNON_SHOTS - 10, "гармата: 10 пострілів — %d убитих" % killed)
+	# кіннота добиває утікачів
+	var bc = BS2.new(); bc.setup([{"kind": "kozak", "traits": [], "id": 0}], "rozizd", "", false, 1)
+	var cu: Dictionary = bc.our_squads()[0]
+	var cav: Dictionary = bc.enemy_squads()[0]
+	_check(cav["cav"], "роз'їзд — кіннота")
+	bc._rout(cu)
+	cav["center"] = cu["center"]; cav["order"] = "hold"
+	var n0: int = bc.live_men(cu).size()
+	for k in 10: bc._men(cu, 0.3)
+	_check(bc.live_men(cu).size() < n0, "кіннота добиває утікачів: %d → %d" % [n0, bc.live_men(cu).size()])
+	# хутір: що відкривають будівлі
+	G.reset_save(); G.popups.clear(); _start_kitchen()
+	var un0: Dictionary = G.battle_unlocks()
+	_check(not un0["strilci"] and not un0["kinnota"] and not un0["harmata"], "на початку з хутора — ні стрільців, ні кінноти, ні гармати")

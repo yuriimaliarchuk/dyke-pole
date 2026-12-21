@@ -230,6 +230,125 @@ def cards():
     surf.write_to_png(os.path.join(OUT, "cards.png"))
 
 
+# ---------- вершники ----------
+RW, RH = 128, 128
+
+
+def horse(c, frame, coat, mane):
+    # кінь у профіль, голова праворуч; ноги за кадром
+    body = [(30, 70), (88, 66), (96, 74), (92, 88), (34, 90), (26, 82)]
+    gal = {0: [(-2, 0), (2, 0), (-2, 0), (2, 0)], 1: [(-10, -4), (6, 2), (-6, 2), (10, -4)],
+           2: [(6, 2), (-10, -4), (10, -4), (-6, 2)], 3: [(-4, -8), (4, -2), (-2, 0), (8, -10)]}[frame]
+    for i, (lx, top) in enumerate([(36, 86), (46, 88), (80, 86), (88, 84)]):
+        dx, dy = gal[i]
+        line(c, (lx, top), (lx + dx, 118 + dy), INK, 5.2)
+        line(c, (lx, top), (lx + dx, 117 + dy), coat, 3.6)
+    poly(c, body, coat)
+    # шия й голова
+    head_up = -6 if frame == 3 else 0
+    poly(c, [(84, 70), (96, 46 + head_up), (106, 44 + head_up), (114, 56 + head_up), (108, 60 + head_up), (98, 58 + head_up), (94, 76)], coat)
+    line(c, (86, 66), (98, 46 + head_up), mane, 3.0)
+    # хвіст
+    line(c, (28, 72), (16, 92 - (6 if frame in (1, 2) else 0)), mane, 4.0)
+    circle(c, 106, 50 + head_up, 1.2, INK, INK, 0.5)
+
+
+def rider_kozak(c, frame):
+    horse(c, frame, rgb("#6a4a2e"), rgb("#2a1a10"))
+    # вершник: жупан (ключ), шаровари, чоботи
+    poly(c, [(54, 70), (64, 70), (66, 86), (58, 94), (52, 86)], rgb("#33407a"))
+    poly(c, [(50, 40), (66, 40), (68, 70), (48, 70)], key(0.8))
+    poly(c, [(48, 58), (68, 58), (68, 62), (48, 62)], rgb("#b02a2a"), w=1.0)
+    if frame == 3:
+        line(c, (64, 46), (76, 34), key(0.7), 5)
+        line(c, (76, 34), (92, 14), (0.85, 0.86, 0.88), 2.6)
+    else:
+        line(c, (64, 46), (74, 60), key(0.7), 5)
+        line(c, (74, 60), (82, 40), (0.85, 0.86, 0.88), 2.2)
+    circle(c, 58, 30, 8, SKIN)
+    c.move_to(56, 21)
+    c.curve_to(51, 14, 45, 18, 47, 26)
+    c.set_source_rgb(0.18, 0.12, 0.08)
+    c.set_line_width(2.4)
+    c.stroke()
+    line(c, (61, 33), (66, 39), (0.25, 0.17, 0.1), 2.0)
+
+
+def rider_tatar(c, frame, coat_col, horse_col, light=False):
+    horse(c, frame, horse_col, rgb("#1e140c"))
+    poly(c, [(54, 70), (64, 70), (66, 86), (58, 94), (52, 86)], rgb("#5a4a2a"))
+    poly(c, [(50, 40), (66, 40), (68, 70), (48, 70)], coat_col)
+    if frame == 3:
+        line(c, (64, 46), (76, 34), coat_col, 5)
+        c.move_to(76, 34)
+        c.curve_to(84, 24, 90, 22, 96, 18)
+        c.set_source_rgb(0.85, 0.86, 0.88)
+        c.set_line_width(2.6)
+        c.stroke()
+    else:
+        line(c, (64, 46), (74, 58), coat_col, 5)
+        if light:
+            # лук за спиною
+            c.arc(48, 52, 12, -1.9, 1.2)
+            c.set_source_rgb(0.4, 0.28, 0.14)
+            c.set_line_width(2.2)
+            c.stroke()
+    circle(c, 58, 31, 7.5, rgb("#d6ab84"))
+    # гостра шапка з хутряним околом
+    poly(c, [(50, 27), (66, 27), (60, 10)], rgb("#7a2a1e") if not light else rgb("#5a5030"), w=1.2)
+    poly(c, [(49, 25), (67, 25), (67, 29), (49, 29)], rgb("#4a3a2a"), w=1.0)
+    line(c, (61, 34), (65, 38), (0.2, 0.14, 0.08), 1.8)
+
+
+RIDERS = [rider_kozak,
+          lambda c, f: rider_tatar(c, f, rgb("#9a2a2a"), rgb("#5a3a22")),
+          lambda c, f: rider_tatar(c, f, rgb("#4f6b3a"), rgb("#8a6a48"), True)]
+
+
+def riders():
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, RW * 4, RH * 3)
+    for row, fn in enumerate(RIDERS):
+        for f in range(4):
+            c = cairo.Context(surf)
+            c.translate(f * RW, row * RH)
+            c.rectangle(0, 0, RW, RH)
+            c.clip()
+            fn(c, f)
+    surf.write_to_png(os.path.join(OUT, "riders.png"))
+    # полеглі: кінь і вершник на боці (кадр 128×64)
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, RW, 64 * 3)
+    for row, fn in enumerate(RIDERS):
+        c = cairo.Context(surf)
+        c.translate(0, row * 64)
+        c.rectangle(0, 0, RW, 64)
+        c.clip()
+        # кінь на боці: ноги витягнуті вбік (у кадрі — догори), без вершника
+        cols = [(rgb("#6a4a2e"), rgb("#2a1a10")), (rgb("#5a3a22"), rgb("#1e140c")), (rgb("#8a6a48"), rgb("#1e140c"))][row]
+        c.save()
+        c.translate(0, 66)
+        c.scale(0.92, -0.5)
+        horse(c, 1, cols[0], cols[1])
+        c.restore()
+        # вершник лежить поруч
+        cloth = [key(0.8), rgb("#9a2a2a"), rgb("#4f6b3a")][row]
+        poly(c, [(70, 46), (100, 44), (102, 54), (70, 56)], cloth)
+        circle(c, 108, 50, 5, SKIN)
+    surf.write_to_png(os.path.join(OUT, "riders_dead.png"))
+
+
+def trees():
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 128, 128)
+    for i in range(2):
+        c = cairo.Context(surf)
+        c.translate(i * 64, 0)
+        line(c, (32, 126), (32, 70), rgb("#4a3420"), 6)
+        greens = [rgb("#3f5a2a"), rgb("#4f6b33"), rgb("#5e7a3a")]
+        blobs = [(32, 58, 22), (20, 70, 15), (44, 70, 15), (32, 36, 18)] if i == 0 else [(32, 50, 24), (32, 28, 16), (22, 66, 14), (42, 64, 14)]
+        for k, (x, y, r) in enumerate(blobs):
+            circle(c, x, y, r, greens[k % 3], rgb("#2a3a1a"), 1.6)
+    surf.write_to_png(os.path.join(OUT, "trees.png"))
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     units()
@@ -237,4 +356,6 @@ if __name__ == "__main__":
     tuft()
     blob()
     cards()
+    riders()
+    trees()
     print("ok")

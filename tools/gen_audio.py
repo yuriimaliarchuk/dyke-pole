@@ -292,6 +292,11 @@ def battle_sfx():
         for sig, at in parts:
             mix_in(b, sig, at)
         return b
+    # гармата: потужний бух, тріск і довга луна
+    boom = noise_burst(1.6, 4.5, 0.97, 3.0)
+    boom[: int(SR * 0.8)] += frame_drum(1.0, low=34, dur=0.8)[: int(SR * 0.8)] * 1.5
+    boom[: int(SR * 0.25)] += noise_burst(0.25, 18.0, 0.0, 0.8)
+    save("cannon", reverb(boom, 0.5, 2.2), peak=0.8)
     save("battle", reverb(seq([(frame_drum(1.0, low=52, dur=0.7), i * 0.32) for i in range(6)] +
                                [(frame_drum(1.0, low=45, dur=1.2), 2.0), (drone(hz(40), 2.4, 0.4), 0.6)], 3.4), 0.3), peak=0.75)
 
