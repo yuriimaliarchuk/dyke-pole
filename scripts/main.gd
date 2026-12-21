@@ -1300,6 +1300,80 @@ func _map_sich() -> void:
 		func(): return G.talers < G.KOZAK_COST or G.free_housing() <= 0 or G.rank_index() < 1))
 	if G.rank_index() < 1:
 		mbox.add_child(_label("Козаки йдуть лише до господарів (вплив 30).", 20, C_MUTED))
+	mbox.add_child(HSeparator.new())
+	_map_rada()
+
+
+## Рада: хто кошовий, розклад сил, твоя сторона, курені.
+func _map_rada() -> void:
+	var P: Dictionary = G.SICH["parties"]
+	mbox.add_child(_title("Рада й вибори кошового", 28))
+	var kp: String = G.kosh_party
+	mbox.add_child(_rich("Кошовий: [color=%s][b]%s[/b][/color]%s\n[color=%s]%s[/color]" % [P[kp]["color"], P[kp]["name"],
+		" — це ти!" if G.is_kosh else "", _hex(C_MUTED), P[kp]["policy"]], 20))
+	mbox.add_child(_live(_rich("", 20), func(): return "Вибори через [b]%s[/b]" % G.fmt_time(G.election_at - G.clock)))
+	# розклад сил: кольорова смуга за кількістю козаків
+	var t := G.tally()
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 2)
+	bar.custom_minimum_size = Vector2(0, 18)
+	var legend: Array[String] = []
+	for p in ["volia", "korona", "porta", "moskva", "none"]:
+		if int(t[p]) <= 0:
+			continue
+		var seg := ColorRect.new()
+		seg.color = Color(P[p]["color"])
+		seg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		seg.size_flags_stretch_ratio = float(t[p])
+		bar.add_child(seg)
+		legend.append("[color=%s]■[/color] %s %d" % [P[p]["color"], P[p]["short"], int(t[p])])
+	mbox.add_child(_label("Якби рада була сьогодні (козаків за кожну сторону):", 19, C_MUTED))
+	mbox.add_child(bar)
+	mbox.add_child(_rich("  ".join(legend), 18))
+	# твоя сторона
+	mbox.add_child(_label("Твоя сторона:" if G.my_party != "" else "Обери, за кого ти агітуєш:", 20, C_MUTED))
+	var sides: Array = []
+	for p in ["volia", "korona", "porta"]:
+		var pid: String = p
+		var b := _button(P[p]["short"], func(): G.set_my_party(pid))
+		b.toggle_mode = true
+		b.button_pressed = G.my_party == p
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sides.append(b)
+	mbox.add_child(_row(sides))
+	mbox.add_child(_label("За Московію не агітують.", 17, C_MUTED))
+	# кандидат
+	if G.candidate:
+		mbox.add_child(_rich("[color=%s]Ти кандидат у кошові від «%s».[/color]" % [_hex(C_GOLD), P[G.my_party]["name"]], 20))
+	else:
+		mbox.add_child(_live(_button("Висунутися в кошові", func(): G.become_candidate()), Callable(), func(): return G.candidate_reason() != ""))
+		mbox.add_child(_live(_label("", 18, C_MUTED), func(): return G.candidate_reason()))
+	# курені
+	mbox.add_child(_label("Курені:", 22, C_TEXT))
+	mbox.add_child(_label("Агітувати — %d впливу, схиляє на %d. Пригостити — %d тал. і %d меду, схиляє на %d. До кожного куреня — раз на добу." % [
+		G.AGITATE_VPLYV, G.AGITATE_SHIFT, G.TREAT_TALERS, G.TREAT_HONEY, G.TREAT_SHIFT], 17, C_MUTED))
+	for k in G.kurens:
+		var kid: String = k["id"]
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 4)
+		box.add_child(_live(_rich("", 19), func():
+			var kk = G.kuren_by_id(kid)
+			var pp: String = kk["party"]
+			var st := (" %d" % int(kk["strength"])) if pp != "none" else ""
+			return "[b]%s[/b] · %d козаків · [color=%s]%s%s[/color]" % [kk["name"], int(kk["kozaks"]), P[pp]["color"], P[pp]["short"], st]))
+		var ag := _button("Агітувати", func(): G.agitate(kid, false))
+		var tr := _button("Пригостити", func(): G.agitate(kid, true))
+		for x in [ag, tr]:
+			x.add_theme_font_size_override("font_size", 16)
+			x.custom_minimum_size = Vector2(0, 44)
+			x.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_child(_row([_live(ag, Callable(), func(): return G.agitate_reason(kid, false) != ""),
+			_live(tr, Callable(), func(): return G.agitate_reason(kid, true) != "")]))
+		box.add_child(_live(_label("", 16, C_MUTED), func():
+			var r := G.agitate_reason(kid, false)
+			return r if r.begins_with("Курінь") or r.begins_with("Спершу") else ""))
+		mbox.add_child(box)
+	mbox.add_child(_button("Вибори зараз (для тестів)", func(): G.hold_election()))
 
 
 

@@ -12,7 +12,19 @@ signal popup_ready          # з'явилась подія чи підсумок
 const START_TALERS := 60
 const START_CHERVINTSI := 20
 const START_RES := {"wood": 30, "fish": 20, "grain": 10, "honey": 0, "wool": 0, "powder": 0, "salt": 0, "kharch": 24, "pryp": 0}
-const DUTY := 0.15                  # мито на митниці: частка товару
+const DUTY := 0.15                  # мито на митниці: частка товару (кошовий може змінити, див. duty())
+# Рада й вибори кошового
+const YEAR_H := 4 * 168.0           # рік гри = 4 сезони = 4 тижні
+const ELECTION_WARN_H := 168.0      # попередження за тиждень
+const AGITATE_VPLYV := 5
+const AGITATE_SHIFT := 15
+const TREAT_TALERS := 40
+const TREAT_HONEY := 5
+const TREAT_SHIFT := 25
+const KUREN_COOLDOWN_H := 24.0
+const ENVOY_SHIFT := 12
+const CANDIDATE_RANK := 2           # «Знатний товариш»
+const KOSH_VPLYV := 40
 const BRIBE_SHARE := 0.06           # хабар: частка вартості товару, талерами одразу
 const BRIBE_CAUGHT := 0.3
 const DETOUR_EXTRA := 0.25          # обхід: на скільки довша дорога
@@ -97,6 +109,7 @@ var NAMES: Dictionary = {}
 var PLACES: Dictionary = {}
 var ROUTES: Dictionary = {}
 var MAP: Dictionary = {}
+var SICH: Dictionary = {}
 var RANKS: Array = []
 var EVENTS: Array = []
 var GOALS: Array = []
@@ -138,7 +151,15 @@ var zahot_mode := "off"
 var diet := ""
 var terrain_mods := {}              # "x,y" -> нова місцевість
 var khar_used := 0
-var clearing: Array = []            # [{cell: [x,y], until: clock}] — корчування своїми силами                      # що їсть хутір зараз (рецепт), "" — без бонусу
+var clearing: Array = []
+var kurens: Array = []              # [{id, name, kozaks, party, strength, cool_until}]
+var my_party := ""                  # сторона гравця: volia / korona / porta
+var kosh_party := "volia"           # партія чинного кошового
+var election_at := 0.0
+var election_warned := false
+var candidate := false
+var is_kosh := false
+var _envoy_acc := 0.0            # [{cell: [x,y], until: clock}] — корчування своїми силами                      # що їсть хутір зараз (рецепт), "" — без бонусу
 var eating_raw := false          # для UI: люди їдять сировину, бо харчу нема
 var starving := false            # для UI: нема ні харчу, ні сировини
 var unpaid := false              # для UI: наймитам не заплатили
@@ -159,6 +180,7 @@ func _ready() -> void:
 	PLACES = _load_json("res://data/places.json")
 	ROUTES = _load_json("res://data/routes.json")
 	MAP = _load_json("res://data/map.json")
+	SICH = _load_json("res://data/sich.json")
 	RANKS = _load_json("res://data/ranks.json")
 	EVENTS = _load_json("res://data/events.json")
 	GOALS = _load_json("res://data/goals.json")
@@ -205,6 +227,7 @@ func new_game() -> void:
 	terrain_mods = {}
 	khar_used = 0
 	clearing = []
+	_reset_sich()
 	zahot_mode = "off"
 	people = []
 	_add_person({"name": "Ти", "kind": "hero", "traits": ["pratsovytyi"]})
@@ -248,6 +271,8 @@ func save_game() -> void:
 		"season_idx": season_idx, "season_end": season_end, "season_yield": season_yield,
 		"season_forecast": season_forecast, "lyho": lyho,
 		"terrain_mods": terrain_mods, "khar_used": khar_used, "clearing": clearing,
+		"kurens": kurens, "my_party": my_party, "kosh_party": kosh_party, "election_at": election_at,
+		"election_warned": election_warned, "candidate": candidate, "is_kosh": is_kosh,
 		"kitchen_recipe": kitchen_recipe, "zahot_mode": zahot_mode,
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -279,6 +304,16 @@ func load_game() -> bool:
 	season_yield = d.get("season_yield", "normal"); season_forecast = d.get("season_forecast", "normal")
 	lyho = d.get("lyho", 0.0)
 	terrain_mods = d.get("terrain_mods", {}); khar_used = int(d.get("khar_used", 0)); clearing = d.get("clearing", [])
+	if d.has("kurens"):
+		kurens = d["kurens"]
+		for k in kurens:
+			k["kozaks"] = int(k["kozaks"]); k["strength"] = int(k["strength"])
+		my_party = d.get("my_party", ""); kosh_party = d.get("kosh_party", "volia")
+		election_at = float(d.get("election_at", clock + YEAR_H * 3600.0))
+		election_warned = bool(d.get("election_warned", false)); candidate = bool(d.get("candidate", false))
+		is_kosh = bool(d.get("is_kosh", false))
+	else:
+		_reset_sich()
 	kitchen_recipe = d.get("kitchen_recipe", "yushka"); zahot_mode = d.get("zahot_mode", "off")
 	if not RECIPES.has(kitchen_recipe):
 		kitchen_recipe = "yushka"
@@ -478,6 +513,7 @@ func _sim(sec: float) -> void:
 			_finish_expedition(e)
 
 	_tick_clearing()
+	_tick_politics(h)
 
 	# Сезон
 	while clock >= season_end:
@@ -1252,7 +1288,10 @@ func sell_price(r: String) -> float:
 
 
 func buy_price(r: String) -> int:
-	return int(RES[r]["buy"])
+	var p := float(RES[r]["buy"])
+	if kosh_party == "korona":
+		p *= 0.85
+	return maxi(1, int(round(p)))
 
 
 func sell(r: String, qty: int) -> void:
@@ -1328,9 +1367,235 @@ func donate(what: String) -> void:
 		if res[what] < amount:
 			return
 		res[what] -= amount
+	gain = int(round(gain * donate_mult()))
 	vplyv += gain
 	log_msg("Внесок до Коша: вплив +%d." % gain)
 	changed.emit()
+
+
+# ================= Рада й вибори кошового =================
+
+func _reset_sich() -> void:
+	kurens = []
+	for k in SICH.get("kurens", []):
+		var kk: Dictionary = k.duplicate(true)
+		kk["cool_until"] = 0.0
+		kurens.append(kk)
+	my_party = ""
+	kosh_party = "volia"
+	election_at = clock + YEAR_H * 3600.0
+	election_warned = false
+	candidate = false
+	is_kosh = false
+	_envoy_acc = 0.0
+
+
+func party_name(p: String) -> String:
+	return SICH["parties"][p]["name"]
+
+
+## Політика кошового: мито на митницях.
+func duty() -> float:
+	match kosh_party:
+		"porta": return 0.05
+		"moskva": return 0.25
+	return DUTY
+
+
+func war_mult() -> float:
+	match kosh_party:
+		"volia": return 1.25
+		"korona": return 0.8
+	return 1.0
+
+
+func donate_mult() -> float:
+	match kosh_party:
+		"volia": return 1.2
+		"moskva": return 0.7
+	return 1.0
+
+
+func kuren_by_id(id: String) -> Variant:
+	for k in kurens:
+		if k["id"] == id:
+			return k
+	return null
+
+
+## Зрушити прихильність куреня до партії: свою зміцнює, чужу послаблює; нижче нуля — курінь вагається.
+func _shift_kuren(k: Dictionary, party: String, amt: int) -> void:
+	if k["party"] == party:
+		k["strength"] = mini(100, int(k["strength"]) + amt)
+	elif k["party"] == "none":
+		k["party"] = party
+		k["strength"] = amt
+	else:
+		k["strength"] = int(k["strength"]) - amt
+		if int(k["strength"]) < 0:
+			k["party"] = "none"
+			k["strength"] = 0
+
+
+func set_my_party(p: String) -> void:
+	if not SICH["parties"].has(p) or not SICH["parties"][p]["player"]:
+		return
+	my_party = p
+	changed.emit()
+
+
+func agitate_reason(id: String, treat: bool) -> String:
+	var k = kuren_by_id(id)
+	if k == null:
+		return "Нема такого куреня"
+	if my_party == "":
+		return "Спершу обери свою сторону"
+	if clock < float(k.get("cool_until", 0.0)):
+		return "Курінь ще пам'ятає твій прихід: %s" % fmt_time(float(k["cool_until"]) - clock)
+	if k["party"] == my_party and int(k["strength"]) >= 100:
+		return "Курінь і так твердо твій"
+	if treat:
+		if talers < TREAT_TALERS:
+			return "Треба %d тал." % TREAT_TALERS
+		if res["honey"] < TREAT_HONEY:
+			return "Треба %d меду" % TREAT_HONEY
+	elif vplyv < AGITATE_VPLYV:
+		return "Треба %d впливу" % AGITATE_VPLYV
+	return ""
+
+
+## Агітувати (за вплив) чи пригостити (талери й мед) курінь на користь своєї сторони.
+func agitate(id: String, treat: bool) -> void:
+	if agitate_reason(id, treat) != "":
+		return
+	var k: Dictionary = kuren_by_id(id)
+	var amt := AGITATE_SHIFT
+	if treat:
+		talers -= TREAT_TALERS
+		res["honey"] -= TREAT_HONEY
+		amt = TREAT_SHIFT
+	else:
+		vplyv -= AGITATE_VPLYV
+	_shift_kuren(k, my_party, amt)
+	k["cool_until"] = clock + KUREN_COOLDOWN_H * 3600.0
+	log_msg("%s курінь: %s. Тепер — %s (%d)." % [k["name"], "пригостили медом" if treat else "поговорили з отаманом",
+		SICH["parties"][k["party"]]["short"], int(k["strength"])])
+	sfx.emit("coin" if treat else "click")
+	changed.emit()
+
+
+## Голоси, якби вибори були сьогодні: невизначені поки не рахуються.
+func tally() -> Dictionary:
+	var t := {}
+	for p in SICH["parties"]:
+		t[p] = 0
+	for k in kurens:
+		t[k["party"]] = int(t[k["party"]]) + int(k["kozaks"])
+	return t
+
+
+func candidate_reason() -> String:
+	if candidate:
+		return "Ти вже кандидат"
+	if my_party == "":
+		return "Спершу обери свою сторону"
+	if rank_index() < CANDIDATE_RANK:
+		return "Балотуються зі званням «%s»" % RANKS[CANDIDATE_RANK]["name"]
+	return ""
+
+
+func become_candidate() -> void:
+	if candidate_reason() != "":
+		return
+	candidate = true
+	log_msg("Ти висунувся в кошові від партії «%s»." % party_name(my_party))
+	changed.emit()
+
+
+func _tick_politics(h: float) -> void:
+	# посланці частують курені щодня
+	_envoy_acc += h
+	while _envoy_acc >= 24.0:
+		_envoy_acc -= 24.0
+		_envoy_visit()
+		if kosh_party == "moskva":
+			lyho += 1.0
+	if not election_warned and clock >= election_at - ELECTION_WARN_H * 3600.0:
+		election_warned = true
+		popups.append({"type": "result", "title": "Скликають раду",
+			"text": "За тиждень на Січі вибиратимуть кошового. Курені вже шумлять, а посланці возять дарунки.\n\nЧас поговорити з отаманами."})
+		popup_ready.emit()
+	if clock >= election_at:
+		hold_election()
+
+
+func _envoy_visit() -> void:
+	var w: Dictionary = SICH["envoys"]
+	var r := randf()
+	var acc := 0.0
+	var party := "moskva"
+	for p in w:
+		acc += float(w[p])
+		if r <= acc:
+			party = p
+			break
+	var k: Dictionary = kurens[randi() % kurens.size()]
+	_shift_kuren(k, party, ENVOY_SHIFT)
+	log_msg(SICH["envoy_lines"][party] % k["name"])
+
+
+## Рада: кожен курінь голосує за свою партію; невизначені — навмання. Перемагає більшість козаків.
+func hold_election() -> void:
+	var votes := {}
+	for p in SICH["parties"]:
+		if p != "none":
+			votes[p] = 0
+	var keys: Array = votes.keys()
+	for k in kurens:
+		var p: String = k["party"]
+		if p == "none":
+			p = keys[randi() % keys.size()]
+		votes[p] = int(votes[p]) + int(k["kozaks"])
+	var win := "volia"
+	for p in votes:
+		if int(votes[p]) > int(votes[win]):
+			win = p
+	var old := kosh_party
+	kosh_party = win
+	election_at = clock + YEAR_H * 3600.0
+	election_warned = false
+	var lines: Array[String] = ["Курені кидали шапки, кричали й сперечалися до ночі."]
+	for p in votes:
+		lines.append("%s — %d козаків" % [party_name(p), int(votes[p])])
+	lines.append("")
+	lines.append("[b]Кошовий тепер від партії «%s».[/b]" % party_name(win))
+	lines.append(SICH["parties"][win]["policy"])
+	was_kosh_check(win, lines)
+	if win == "moskva":
+		lines.append("\nНа Січі запахло чужим. Багато хто цього не забуде.")
+	log_msg("Вибори кошового: перемогла партія «%s»%s." % [party_name(win), "" if old != win else " (знову)"])
+	sfx.emit("event")
+	popups.append({"type": "result", "title": "Рада обрала кошового", "text": "\n".join(lines)})
+	popup_ready.emit()
+	changed.emit()
+
+
+func was_kosh_check(win: String, lines: Array[String]) -> void:
+	var was := is_kosh
+	is_kosh = candidate and win == my_party
+	if is_kosh:
+		vplyv += KOSH_VPLYV
+		chervintsi += 20
+		lines.append("\n[b]Тебе обрали кошовим отаманом![/b] Вплив +%d, Кіш дарує 20 червінців." % KOSH_VPLYV)
+	elif candidate:
+		lines.append("\nТебе не обрали. Товариство пам'ятає, хто програв.")
+		vplyv = maxi(0, vplyv - 10)
+	elif my_party != "" and win == my_party:
+		vplyv += 10
+		lines.append("\nТвоя сторона перемогла: вплив +10.")
+	if was and not is_kosh:
+		lines.append("Ти більше не кошовий.")
+	candidate = false
 
 
 # ================= Звання =================
@@ -1421,6 +1686,8 @@ func _place(kind: String, route: String) -> Dictionary:
 
 func expedition_reason(kind: String, n: int, route: String = "solonyi") -> String:
 	var place: Dictionary = _place(kind, route)
+	if kind == "war" and kosh_party == "porta":
+		return "Кошовий у мирі з Портою: походи заборонені до нових виборів"
 	if kind == "trade" and route_reason(route) != "":
 		return route_reason(route)
 	if n < int(place["min_people"]):
@@ -1504,8 +1771,8 @@ func resolve_customs(eid: int, idx: int, choice: String) -> String:
 	var txt := ""
 	match choice:
 		"pay":
-			e["mult"] = float(e["mult"]) * (1.0 - DUTY)
-			txt = "Митник перелічив вози й узяв своє, %d%% товару. Валка йде далі." % int(DUTY * 100)
+			e["mult"] = float(e["mult"]) * (1.0 - duty())
+			txt = "Митник перелічив вози й узяв своє, %d%% товару. Валка йде далі." % int(round(duty() * 100))
 			e["log"].append("%s: заплатили мито." % cname)
 		"bribe":
 			var cost := bribe_cost(e)
@@ -1608,7 +1875,7 @@ func _finish_expedition(e: Dictionary) -> void:
 			_person_gone(victims[i], true)
 			people.erase(victims[i])
 			party.erase(victims[i])
-		var got := int(WAR_TALERS_PER * e["people"].size() * randf_range(0.7, 1.3) * float(e["mult"]))
+		var got := int(WAR_TALERS_PER * e["people"].size() * randf_range(0.7, 1.3) * float(e["mult"]) * war_mult())
 		var vp: int = WAR_VPLYV_PER * e["people"].size()
 		talers += got
 		vplyv += vp

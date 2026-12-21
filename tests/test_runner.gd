@@ -450,5 +450,48 @@ func _ready() -> void:
 	var face_before := G.portrait_key(c0)
 	G.hire(0)
 	_check(G.portrait_key(G.people[-1]) == face_before, "після найму обличчя те саме, що на ярмарку")
+	# рада й вибори кошового
+	G.reset_save(); G.popups.clear()
+	_check(G.kurens.size() == 10 and G.kosh_party == "volia", "10 куренів, кошовий від волі")
+	_check(G.agitate_reason("irkliiv", false) == "Спершу обери свою сторону", "без сторони не агітують")
+	G.set_my_party("moskva")
+	_check(G.my_party == "", "за Московію агітувати не можна")
+	G.set_my_party("volia")
+	G.vplyv = 20
+	G.agitate("irkliiv", false)
+	var ki = G.kuren_by_id("irkliiv")
+	_check(ki["party"] == "volia" and int(ki["strength"]) == G.AGITATE_SHIFT and G.vplyv == 15, "агітація схилила невизначений курінь")
+	_check(G.agitate_reason("irkliiv", false).begins_with("Курінь ще пам'ятає"), "курінь не можна агітувати двічі за добу")
+	var kp = G.kuren_by_id("poltava")
+	G.talers = 200; G.res["honey"] = 30
+	G.agitate("poltava", true)
+	_check(kp["party"] == "moskva" and int(kp["strength"]) == 30 - G.TREAT_SHIFT, "пригощання підточило промосковський курінь: %s %d" % [kp["party"], int(kp["strength"])])
+	var log0: int = G.log_lines.size() if "log_lines" in G else 0
+	G.advance(3600 * 25)
+	_check(G.agitate_reason("irkliiv", false) == "" or G.vplyv < G.AGITATE_VPLYV, "за добу курінь знову слухає")
+	# кандидат
+	_check(G.candidate_reason().begins_with("Балотуються"), "молодий козак не балотується")
+	G.vplyv = 200
+	G.become_candidate()
+	_check(G.candidate, "знатний товариш висунувся")
+	# усі курені за волю — перемога й кошовий
+	for k in G.kurens:
+		k["party"] = "volia"; k["strength"] = 80
+	G.popups.clear()
+	var v0 := G.vplyv
+	G.hold_election()
+	_check(G.kosh_party == "volia" and G.is_kosh and G.vplyv == v0 + G.KOSH_VPLYV and not G.candidate, "тебе обрали кошовим")
+	_check(G.election_at > G.clock + (G.YEAR_H - 1) * 3600.0, "наступні вибори через рік гри")
+	# політика
+	G.kosh_party = "porta"
+	_check(absf(G.duty() - 0.05) < 0.001 and G.expedition_reason("war", 2).begins_with("Кошовий у мирі"), "пропортовий кошовий: мито 5%, походи заборонені")
+	G.kosh_party = "korona"
+	_check(G.buy_price("fish") < int(G.RES["fish"]["buy"]) or int(G.RES["fish"]["buy"]) <= 2, "прокоронний: дешевше на ярмарку")
+	G.kosh_party = "moskva"
+	var ly0: float = G.lyho
+	G.advance(3600 * 25)
+	_check(absf(G.duty() - 0.25) < 0.001 and G.lyho > ly0, "промосковський: мито 25%, лихо росте")
+	G.save_game(); G.load_game()
+	_check(G.kosh_party == "moskva" and G.kurens.size() == 10, "рада зберігається")
 	G.reset_save()
 	get_tree().quit()

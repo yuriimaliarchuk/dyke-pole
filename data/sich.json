@@ -1,0 +1,123 @@
+{
+  "parties": {
+    "volia": {
+      "name": "За волю Запоріжжя",
+      "short": "воля",
+      "color": "#d4a640",
+      "player": true,
+      "policy": "Кіш сам собі пан. Походи дають на чверть більше здобичі, внески на Січ — на п'яту частину більше впливу."
+    },
+    "korona": {
+      "name": "Прокоронна",
+      "short": "Корона",
+      "color": "#4f78b8",
+      "player": true,
+      "policy": "Мир і торг із Короною. На ярмарку купувати дешевше на 15%, але походи бідніші: Корона не хоче сваритися з Портою."
+    },
+    "porta": {
+      "name": "Пропортова",
+      "short": "Порта",
+      "color": "#3f9a86",
+      "player": true,
+      "policy": "Мир із Портою й ханом. Мито на митницях лише 5%, зате походи заборонені."
+    },
+    "moskva": {
+      "name": "Промосковська",
+      "short": "Московія",
+      "color": "#8a1f18",
+      "player": false,
+      "policy": "Московські гроші й московські порядки. Мито 25%, внески дають менше впливу, а лихо на хуторі росте щодня."
+    },
+    "none": {
+      "name": "Невизначені",
+      "short": "невизначені",
+      "color": "#8a8072",
+      "player": false,
+      "policy": ""
+    }
+  },
+  "kurens": [
+    {
+      "id": "baturyn",
+      "name": "Батуринський",
+      "kozaks": 120,
+      "party": "volia",
+      "strength": 55
+    },
+    {
+      "id": "kushch",
+      "name": "Кущівський",
+      "kozaks": 90,
+      "party": "volia",
+      "strength": 35
+    },
+    {
+      "id": "platnyr",
+      "name": "Платнирівський",
+      "kozaks": 70,
+      "party": "volia",
+      "strength": 20
+    },
+    {
+      "id": "kaniv",
+      "name": "Канівський",
+      "kozaks": 100,
+      "party": "korona",
+      "strength": 40
+    },
+    {
+      "id": "korsun",
+      "name": "Корсунський",
+      "kozaks": 80,
+      "party": "korona",
+      "strength": 25
+    },
+    {
+      "id": "uman",
+      "name": "Уманський",
+      "kozaks": 110,
+      "party": "porta",
+      "strength": 45
+    },
+    {
+      "id": "nezamaik",
+      "name": "Незамайківський",
+      "kozaks": 60,
+      "party": "porta",
+      "strength": 20
+    },
+    {
+      "id": "poltava",
+      "name": "Полтавський",
+      "kozaks": 90,
+      "party": "moskva",
+      "strength": 30
+    },
+    {
+      "id": "irkliiv",
+      "name": "Іркліївський",
+      "kozaks": 70,
+      "party": "none",
+      "strength": 0
+    },
+    {
+      "id": "pashkiv",
+      "name": "Пашківський",
+      "kozaks": 80,
+      "party": "none",
+      "strength": 0
+    }
+  ],
+  "envoys": {
+    "moskva": 0.35,
+    "korona": 0.25,
+    "porta": 0.25,
+    "volia": 0.15
+  },
+  "envoy_lines": {
+    "moskva": "%s курінь пригощали московські посланці. Кажуть, і гроші роздавали.",
+    "korona": "%s курінь відвідав коронний комісар і обіцяв привілеї.",
+    "porta": "%s курінь отримав дарунки від людей паші.",
+    "volia": "%s курінь: старі січовики нагадували товариству, чия тут воля."
+  }
+}
