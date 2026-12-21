@@ -2037,7 +2037,7 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 	frame.add_child(_battle_view)
 	_battle_view.start(b)
 	_battle_view.finished.connect(_close_battle)
-	var hint := _label("Права кнопка — вибрати ватагу (Shift — додати; на телефоні тап по своїй або картка). Ліва: по землі — іти, по ворогу — атакувати. ⁍ і жовті цятки — патрони.", 15, C_MUTED, false)
+	var hint := _label("ПКМ — вибрати ватагу (Shift — додати). ЛКМ: по землі — іти, по ворогу — атакувати, протягнути — вишикувати лінію. Колесо — наближення, середня кнопка / WASD — рух. Удар у фланг і тил сильніший.", 15, C_MUTED, false)
 	hint.clip_text = true
 	hint.custom_minimum_size = Vector2(10, 0)
 	v.add_child(hint)
@@ -2053,7 +2053,7 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		c.size_flags_stretch_ratio = 1.0
 		c.clip_text = true
-		c.add_theme_font_size_override("font_size", 16)
+		c.add_theme_font_size_override("font_size", 15)
 		cards.add_child(c)
 		_battle_cards[id] = c
 	var all := _button("Усі ватаги", func(): _battle_view.select_all())
@@ -2103,7 +2103,7 @@ func _update_battle_ui() -> void:
 			st = " · тікає" if live > 0 else " · розбита"
 		elif sq["order"] == "hold":
 			st = " · стоїть"
-		c.text = "%s%s %d/%d · ⁍%d%s" % ["▶ " if sel else "", sq["name"], live, sq["men"].size(), b.ammo(sq), st]
+		c.text = "%s%s %d/%d ⁍%d дух %d%s" % ["▶" if sel else "", sq["name"], live, sq["men"].size(), b.ammo(sq), maxi(0, int(sq["morale"])), st]
 		c.disabled = not b.active(sq) or b.done
 		c.add_theme_color_override("font_color", _battle_view.squad_color(sq).lightened(0.45) if not sel else C_GOLD)
 	var can_v := false

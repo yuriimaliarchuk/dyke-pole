@@ -1,7 +1,8 @@
 extends Control
-## Ізометричне поле бою: дрібні фігурки ватаг, вози табору, постріли, вибір і накази.
-## Права кнопка — вибрати свою ватагу. Ліва: по землі — іти туди, по ворогу — атакувати,
-## по своїй ватазі — теж вибрати (на телефоні правої кнопки нема).
+## Ізометричне поле бою в дусі Total War.
+## Права кнопка — вибрати ватагу (Shift — додати). Ліва: клік по землі — іти, по ворогу — атакувати,
+## по своїй — вибрати (на телефоні правої кнопки нема); затиснути й протягнути — вишикувати лінію.
+## Камера: колесо / щипок на трекпаді — наближення; середня кнопка, два пальці на трекпаді, WASD чи стрілки — рух.
 
 signal finished
 signal selection_changed
@@ -9,19 +10,25 @@ signal selection_changed
 const INK := Color("#2a1d12")
 const CLOTH := [Color("#3f5f8a"), Color("#6e3b2a"), Color("#4f6b3a"), Color("#7a5a8a"), Color("#8a6a2a"), Color("#2f6a6a")]
 const BANNER := [Color("#c0392b"), Color("#2f5fa8"), Color("#d4a017"), Color("#3f8a3a"), Color("#8a3f8a"), Color("#d46a17")]
+const DRAG_MIN := 14.0
 
 var sim
 var paused := false
-var selected: Array = []        # id ватаг
+var selected: Array = []
+var cam := Vector2(450, 450)    # точка поля в центрі екрана
+var zoom := 1.0
 var _tufts: Array = []
 var _stones: Array = []
-var _wagons: Array = []
 var _puffs: Array = []
-var _marks: Array = []          # {pos, t, col}
+var _marks: Array = []
 var _ended := false
 var _end_t := 0.0
 var _seen_shots := 0
 var _seen_hits := 0
+var _drag_from := Vector2.INF   # екранна точка, де натиснули ліву
+var _drag_to := Vector2.INF
+var _pan_from := Vector2.INF
+var _touches := {}
 
 
 func start(b) -> void:
@@ -29,11 +36,11 @@ func start(b) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11
 	_tufts.clear()
-	for i in 420:
-		_tufts.append(Vector2(rng.randf_range(-80, 680), rng.randf_range(-80, 680)))
+	for i in 900:
+		_tufts.append(Vector2(rng.randf_range(-100, 1000), rng.randf_range(-100, 1000)))
 	_stones.clear()
-	for i in 6:
-		_stones.append({"pos": Vector2(rng.randf_range(60, 540), rng.randf_range(60, 540)), "r": rng.randf_range(14, 30)})
+	for i in 10:
+		_stones.append({"pos": Vector2(rng.randf_range(80, 820), rng.randf_range(80, 820)), "r": rng.randf_range(14, 34)})
 	_ended = false
 	_end_t = 0.0
 	_seen_shots = 0
@@ -43,29 +50,64 @@ func start(b) -> void:
 		selected.append(int(sq["id"]))
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_process(true)
+	call_deferred("fit_camera")
 
 
-# ---------- Ізометрія ----------
+## Камера так, щоб видно було обидва війська.
+func fit_camera() -> void:
+	if sim == null or size.x < 10:
+		return
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for sq in sim.squads:
+		var r := _raw(sq["center"])
+		lo = lo.min(r)
+		hi = hi.max(r)
+	var span := (hi - lo) + Vector2(160, 120)
+	zoom = clampf(minf(size.x / span.x, size.y / span.y), 0.8, 4.0)
+	var mid := (lo + hi) / 2.0
+	# точка поля, сира проекція якої — mid
+	cam = Vector2(mid.y + mid.x / 2.0, mid.y - mid.x / 2.0)
 
-func _k() -> float:
-	return minf(size.x / 900.0, size.y / 430.0)
+
+# ---------- Ізометрія й камера ----------
+
+func _raw(p: Vector2) -> Vector2:
+	return Vector2(p.x - p.y, (p.x + p.y) * 0.5)
 
 
 func iso(p: Vector2) -> Vector2:
-	var k := _k()
-	return size / 2.0 + Vector2((p.x - p.y), (p.x + p.y - 600.0) * 0.5) * k
+	return size / 2.0 + (_raw(p) - _raw(cam)) * zoom
 
 
 func world(s: Vector2) -> Vector2:
-	var k := _k()
-	var a := (s.x - size.x / 2.0) / k                 # x - y
-	var b := (s.y - size.y / 2.0) / k * 2.0 + 600.0   # x + y
-	return Vector2((a + b) / 2.0, (b - a) / 2.0)
+	var r := (s - size / 2.0) / zoom + _raw(cam)
+	# r.x = x - y, r.y = (x + y) / 2
+	return Vector2(r.y + r.x / 2.0, r.y - r.x / 2.0)
+
+
+func _zoom_at(screen: Vector2, f: float) -> void:
+	var before := world(screen)
+	zoom = clampf(zoom * f, 0.6, 6.0)
+	var after := world(screen)
+	cam += before - after
+	_clamp_cam()
+
+
+func _pan_screen(d: Vector2) -> void:
+	var a := world(size / 2.0)
+	var b := world(size / 2.0 - d)
+	cam += b - a
+	_clamp_cam()
+
+
+func _clamp_cam() -> void:
+	cam = cam.clamp(Vector2(0, 0), Vector2(sim.FIELD, sim.FIELD))
 
 
 func squad_color(sq: Dictionary) -> Color:
 	if sq["side"] == 1:
-		return Color("#8a1f1f") if sq["kind"] != "janissary" else Color("#2f4f8a")
+		return Color("#2f4f8a")
 	return BANNER[int(sq["id"]) % BANNER.size()]
 
 
@@ -74,24 +116,31 @@ func squad_color(sq: Dictionary) -> Color:
 func _process(delta: float) -> void:
 	if sim == null:
 		return
+	var kp := Vector2.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): kp.x += 1
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): kp.x -= 1
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): kp.y += 1
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): kp.y -= 1
+	if kp != Vector2.ZERO:
+		_pan_screen(kp * 500.0 * delta)
 	if not sim.done and not paused:
 		var left := delta
 		while left > 0.0:
 			var dt := minf(0.05, left)
 			sim.step(dt)
 			left -= dt
-	var fresh: int = mini(sim.shot_count - _seen_shots, sim.shots.size())
-	_seen_shots = sim.shot_count
+	var fresh: int = mini(sim.shot_count - _seen_shots, 40)
 	if fresh > 0:
-		for i in range(sim.shots.size() - fresh, sim.shots.size()):
-			_puffs.append({"pos": sim.shots[i]["a"], "t": 0.0})
 		Snd.play("shot")
-	if sim.melee_hits > _seen_hits:
+		for s in sim.shots.slice(maxi(0, sim.shots.size() - fresh)):
+			_puffs.append({"pos": s["a"], "t": 0.0})
+	_seen_shots = sim.shot_count
+	if sim.melee_hits > _seen_hits and randf() < 0.15:
 		Snd.play("clash")
 	_seen_hits = sim.melee_hits
 	for p in _puffs:
 		p["t"] += delta
-	_puffs = _puffs.filter(func(p): return p["t"] < 1.4)
+	_puffs = _puffs.filter(func(p): return p["t"] < 1.6)
 	for m in _marks:
 		m["t"] += delta
 	_marks = _marks.filter(func(m): return m["t"] < 0.8)
@@ -101,7 +150,7 @@ func _process(delta: float) -> void:
 		selection_changed.emit()
 	if sim.done and not _ended:
 		_end_t += delta
-		if _end_t > 1.6:
+		if _end_t > 1.8:
 			_ended = true
 			finished.emit()
 	queue_redraw()
@@ -122,40 +171,91 @@ func select_all() -> void:
 	selection_changed.emit()
 
 
+## Ватага під точкою поля: всередині її строю (з запасом).
 func _squad_at(w: Vector2) -> Variant:
 	var best = null
-	var bd := 24.0
+	var bd := INF
 	for sq in sim.squads:
 		if not sim.active(sq):
 			continue
-		for m in sim.live_men(sq):
-			var d: float = w.distance_to(m["pos"])
-			if d < bd:
-				bd = d
-				best = sq
+		var d: Vector2 = w - sq["center"]
+		var fx: float = absf(d.dot(Vector2(sq["face"]))) - sim.half_d(sq)
+		var sx: float = absf(d.dot(sim.right_of(sq))) - sim.half_w(sq)
+		var out := maxf(fx, sx)
+		if out < 8.0 and out < bd:
+			bd = out
+			best = sq
 	return best
 
 
 func _gui_input(ev: InputEvent) -> void:
-	if sim == null or sim.done:
+	if sim == null:
 		return
-	if ev is InputEventMouseButton and ev.pressed:
-		if ev.button_index == MOUSE_BUTTON_LEFT:
-			tap(ev.position)
-			accept_event()
-		elif ev.button_index == MOUSE_BUTTON_RIGHT:
-			var sq = _squad_at(world(ev.position))
-			if sq != null and sq["side"] == 0:
-				if ev.shift_pressed and not int(sq["id"]) in selected:
-					selected.append(int(sq["id"]))
-					selection_changed.emit()
-				else:
-					select_only(int(sq["id"]))
-			accept_event()
+	if ev is InputEventMouseButton:
+		match ev.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				if ev.pressed: _zoom_at(ev.position, 1.12)
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if ev.pressed: _zoom_at(ev.position, 1.0 / 1.12)
+			MOUSE_BUTTON_MIDDLE:
+				_pan_from = ev.position if ev.pressed else Vector2.INF
+			MOUSE_BUTTON_RIGHT:
+				if ev.pressed and not sim.done:
+					var sq = _squad_at(world(ev.position))
+					if sq != null and sq["side"] == 0:
+						if ev.shift_pressed and not int(sq["id"]) in selected:
+							selected.append(int(sq["id"]))
+							selection_changed.emit()
+						else:
+							select_only(int(sq["id"]))
+			MOUSE_BUTTON_LEFT:
+				if sim.done or _touches.size() >= 2:
+					pass
+				elif ev.pressed:
+					_drag_from = ev.position
+					_drag_to = ev.position
+				elif _drag_from != Vector2.INF:
+					if _drag_from.distance_to(ev.position) >= DRAG_MIN and not selected.is_empty():
+						form_line(world(_drag_from), world(ev.position))
+					else:
+						tap(ev.position)
+					_drag_from = Vector2.INF
+		accept_event()
+	elif ev is InputEventMouseMotion:
+		if _pan_from != Vector2.INF:
+			_pan_screen(ev.position - _pan_from)
+			_pan_from = ev.position
+		elif _drag_from != Vector2.INF:
+			_drag_to = ev.position
+	elif ev is InputEventMagnifyGesture:
+		_zoom_at(ev.position, ev.factor)
+	elif ev is InputEventPanGesture:
+		_pan_screen(-ev.delta * 12.0)
+	elif ev is InputEventScreenTouch:
+		if ev.pressed:
+			_touches[ev.index] = ev.position
+		else:
+			_touches.erase(ev.index)
+		if _touches.size() >= 2:
+			_drag_from = Vector2.INF
+	elif ev is InputEventScreenDrag and _touches.size() >= 2:
+		var keys := _touches.keys()
+		var a: Vector2 = _touches[keys[0]]
+		var b: Vector2 = _touches[keys[1]]
+		var old_mid := (a + b) / 2.0
+		var old_d := a.distance_to(b)
+		_touches[ev.index] = ev.position
+		a = _touches[keys[0]]
+		b = _touches[keys[1]]
+		_pan_screen((a + b) / 2.0 - old_mid)
+		if old_d > 10.0:
+			_zoom_at((a + b) / 2.0, a.distance_to(b) / old_d)
 
 
-## Ліва кнопка або тап.
+## Клік лівою або тап.
 func tap(screen: Vector2) -> void:
+	if sim.done:
+		return
 	var w := world(screen)
 	var sq = _squad_at(w)
 	if sq != null and sq["side"] == 0:
@@ -165,12 +265,64 @@ func tap(screen: Vector2) -> void:
 			sim.order_attack(id, int(sq["id"]))
 		_marks.append({"pos": sq["center"], "t": 0.0, "col": Color("#e04a2a")})
 	elif not selected.is_empty():
+		# кілька ватаг стають рядком, зберігаючи свій порядок
 		var n := selected.size()
-		for i in n:
-			# кілька ватаг стають рядком, а не в одну купу
-			var off := Vector2(1, 1).normalized() * (i - (n - 1) / 2.0) * 46.0
-			sim.order_move(selected[i], w + off)
+		var mid := Vector2.ZERO
+		for id in selected:
+			mid += sim.squad_by_id(id)["center"]
+		mid /= n
+		var dir := (w - mid).normalized() if w.distance_to(mid) > 1.0 else Vector2(1, -1).normalized()
+		var right := dir.rotated(PI / 2)
+		var ids := _sorted_along(right)
+		var off := 0.0
+		var widths: Array = []
+		for id in ids:
+			widths.append(sim.half_w(sim.squad_by_id(id)) * 2.0 + 14.0)
+		var total := 0.0
+		for wd in widths:
+			total += wd
+		off = -total / 2.0
+		for i in ids.size():
+			var c: Vector2 = w + right * (off + float(widths[i]) / 2.0)
+			sim.order_move(ids[i], c)
+			sim.squad_by_id(ids[i])["dest_face"] = dir
+			off += float(widths[i])
 		_marks.append({"pos": w, "t": 0.0, "col": Color("#f2e6b0")})
+
+
+## Вибрані ватаги впорядковані вздовж напряму (щоб не перехрещувались).
+func _sorted_along(axis: Vector2) -> Array:
+	var ids := selected.duplicate()
+	ids.sort_custom(func(a, b): return Vector2(sim.squad_by_id(a)["center"]).dot(axis) < Vector2(sim.squad_by_id(b)["center"]).dot(axis))
+	return ids
+
+
+## Протягнули лінію від a до b: вибрані ватаги стають на неї, ширина — за довжиною, обличчям до ворога.
+func form_line(a: Vector2, b: Vector2) -> void:
+	var line := b - a
+	var L := line.length()
+	if L < 4.0:
+		return
+	var along := line / L
+	var face := along.rotated(-PI / 2)
+	var foe: Vector2 = sim.enemy_centroid(0)
+	if face.dot(foe - (a + b) / 2.0) < 0.0:
+		face = -face
+	var ids := _sorted_along(along)
+	var men := 0
+	for id in ids:
+		men += sim.live_men(sim.squad_by_id(id)).size()
+	var gap := 8.0
+	var usable := maxf(L - gap * (ids.size() - 1), ids.size() * 3 * sim.SP)
+	var pos := 0.0
+	for id in ids:
+		var sq = sim.squad_by_id(id)
+		var share: float = usable * sim.live_men(sq).size() / float(maxi(1, men))
+		var cols := maxi(3, int(round(share / sim.SP)))
+		var c: Vector2 = a + along * (pos + share / 2.0)
+		sim.order_form(id, c, face, cols)
+		pos += share + gap
+	_marks.append({"pos": (a + b) / 2.0, "t": 0.0, "col": Color("#f2e6b0")})
 
 
 # ---------- Малювання ----------
@@ -178,75 +330,86 @@ func tap(screen: Vector2) -> void:
 func _draw() -> void:
 	if sim == null:
 		return
-	var k := _k()
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#bda86e"))
-	var corners := PackedVector2Array([iso(Vector2(0, 0)), iso(Vector2(600, 0)), iso(Vector2(600, 600)), iso(Vector2(0, 600))])
-	draw_colored_polygon(corners, Color("#c9b57c"))
+	var F: float = sim.FIELD
+	draw_colored_polygon(PackedVector2Array([iso(Vector2(0, 0)), iso(Vector2(F, 0)), iso(Vector2(F, F)), iso(Vector2(0, F))]), Color("#c9b57c"))
 	for st in _stones:
 		draw_set_transform(iso(st["pos"]), 0.0, Vector2(1.0, 0.5))
-		draw_circle(Vector2.ZERO, float(st["r"]) * k * 1.4, Color("#b8a36a"))
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		draw_circle(Vector2.ZERO, float(st["r"]) * zoom * 1.4, Color("#b8a36a"))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var tl := minf(4.0, 2.0 * zoom)
 	for t in _tufts:
 		var s := iso(t)
 		if s.x < -10 or s.y < -10 or s.x > size.x + 10 or s.y > size.y + 10:
 			continue
-		draw_line(s, s + Vector2(-2, -4), Color("#8b7a3e"), 1.0)
-		draw_line(s, s + Vector2(1, -5), Color("#8b7a3e"), 1.0)
-		draw_line(s, s + Vector2(3, -3), Color("#8b7a3e"), 1.0)
-	# полеглі лежать під ногами живих
+		draw_line(s, s + Vector2(-1, -2) * tl, Color("#8b7a3e"), 1.0)
+		draw_line(s, s + Vector2(0.5, -2.5) * tl, Color("#8b7a3e"), 1.0)
+		draw_line(s, s + Vector2(1.5, -1.5) * tl, Color("#8b7a3e"), 1.0)
+	var fs := clampf(zoom / 2.2, 0.35, 2.4)    # розмір фігурки
 	for sq in sim.squads:
 		for m in sq["men"]:
 			if m["down"]:
-				_draw_fallen(sq, m)
-	# кола вибору й лінії наказів
+				_draw_fallen(sq, m, fs)
+	# вибір і накази під ногами
 	for id in selected:
 		var sq = sim.squad_by_id(id)
-		for m in sim.live_men(sq):
-			draw_set_transform(iso(m["pos"]), 0.0, Vector2(1.0, 0.5))
-			draw_arc(Vector2.ZERO, 5.5, 0, TAU, 12, Color(1, 0.95, 0.6, 0.9), 1.3, true)
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		_draw_footprint(sq, Color(1, 0.95, 0.6, 0.85))
 		if sq["order"] == "move":
-			_dash(iso(sq["center"]), iso(sq["dest"]), Color(1, 0.95, 0.7, 0.75))
+			_dash(iso(sq["center"]), iso(sq["dest"]), Color(1, 0.95, 0.7, 0.8))
+			_draw_ghost(sq)
 		elif sq["order"] == "attack":
 			var tg = sim.squad_by_id(int(sq["target"]))
 			if tg != null and sim.active(tg):
-				_dash(iso(sq["center"]), iso(tg["center"]), Color(0.9, 0.3, 0.2, 0.75))
+				_dash(iso(sq["center"]), iso(tg["center"]), Color(0.9, 0.3, 0.2, 0.8))
 	for mk in _marks:
-		var r: float = 6.0 + float(mk["t"]) * 18.0
+		var r: float = (6.0 + float(mk["t"]) * 18.0) * zoom
 		draw_set_transform(iso(mk["pos"]), 0.0, Vector2(1.0, 0.5))
-		draw_arc(Vector2.ZERO, r, 0, TAU, 20, Color(mk["col"], 1.0 - mk["t"] / 0.8), 2.0, true)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	# вози й бійці з глибиною: менше x+y — далі від глядача
+		draw_arc(Vector2.ZERO, r, 0, TAU, 24, Color(mk["col"], 1.0 - float(mk["t"]) / 0.8), 2.0, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if _drag_from != Vector2.INF and _drag_from.distance_to(_drag_to) >= DRAG_MIN and not selected.is_empty():
+		draw_line(_drag_from, _drag_to, Color(1, 0.95, 0.6, 0.9), 3.0, true)
+	# бійці з глибиною
 	var items: Array = []
-	for w in _wagons:
-		items.append({"d": w["pos"].x + w["pos"].y, "w": w})
 	for sq in sim.squads:
 		for m in sim.live_men(sq):
-			items.append({"d": m["pos"].x + m["pos"].y, "m": m, "sq": sq})
-	items.sort_custom(func(a, b): return a["d"] < b["d"])
+			items.append([m["pos"].x + m["pos"].y, m, sq])
+	items.sort_custom(func(a, b): return a[0] < b[0])
 	for it in items:
-		if it.has("w"):
-			_draw_wagon(it["w"])
-		else:
-			_draw_man(it["sq"], it["m"])
+		_draw_man(it[2], it[1], fs)
 	for sq in sim.squads:
 		if sim.active(sq):
-			_draw_banner(sq)
-	# патрони кожного бійця вибраних ватаг — жовті цятки над головою
-	for id in selected:
-		var sq = sim.squad_by_id(id)
-		for m in sim.live_men(sq):
-			var a := int(m["ammo"])
-			var p := iso(m["pos"]) + Vector2(-(a - 1) * 1.5, -17)
-			for j in mini(a, 6):
-				draw_circle(p + Vector2(j * 3.0, 0), 1.1, Color("#f2c94c"))
+			_draw_banner(sq, fs)
 	for s in sim.shots:
-		draw_line(iso(s["a"]) + Vector2(3, -7), iso(s["b"]) + Vector2(0, -6), Color(1.0, 0.85, 0.4, 0.85), 1.2)
+		draw_line(iso(s["a"]) + Vector2(3, -7) * fs, iso(s["b"]) + Vector2(0, -6) * fs, Color(1.0, 0.85, 0.4, 0.8), 1.0)
 	for p in _puffs:
-		var a := 1.0 - float(p["t"]) / 1.4
-		draw_circle(iso(p["pos"]) + Vector2(4, -8 - p["t"] * 10.0), 2.5 + p["t"] * 6.0, Color(0.93, 0.91, 0.87, 0.55 * a))
+		var a := 1.0 - float(p["t"]) / 1.6
+		draw_circle(iso(p["pos"]) + Vector2(4, -8 - p["t"] * 8.0) * fs, (2.0 + p["t"] * 5.0) * fs, Color(0.93, 0.91, 0.87, 0.5 * a))
 	if paused and not sim.done:
 		draw_string(get_theme_default_font(), Vector2(size.x / 2.0 - 80, 44), "ПАУЗА", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(0.25, 0.15, 0.05, 0.85))
+
+
+func _rect_pts(c: Vector2, face: Vector2, hw: float, hd: float) -> PackedVector2Array:
+	var r := face.rotated(PI / 2)
+	return PackedVector2Array([iso(c + face * hd + r * hw), iso(c + face * hd - r * hw), iso(c - face * hd - r * hw), iso(c - face * hd + r * hw)])
+
+
+func _draw_footprint(sq: Dictionary, col: Color) -> void:
+	var pts := _rect_pts(sq["center"], sq["face"], sim.half_w(sq) + 3.0, sim.half_d(sq) + 3.0)
+	draw_colored_polygon(pts, Color(col, 0.12))
+	pts.append(pts[0])
+	draw_polyline(pts, col, 1.5, true)
+	# стрілка — куди дивиться
+	var f := iso(sq["center"] + Vector2(sq["face"]) * (sim.half_d(sq) + 6.0))
+	var b := iso(sq["center"] + Vector2(sq["face"]) * (sim.half_d(sq) + 1.0))
+	draw_line(b, f, col, 2.0, true)
+
+
+## Де ватага стане (контур у кінці маршу).
+func _draw_ghost(sq: Dictionary) -> void:
+	var face: Vector2 = sq["dest_face"] if Vector2(sq["dest_face"]) != Vector2.ZERO else Vector2(sq["face"])
+	var pts := _rect_pts(sq["dest"], face, sim.half_w(sq), sim.half_d(sq))
+	pts.append(pts[0])
+	draw_polyline(pts, Color(1, 0.95, 0.7, 0.5), 1.2, true)
 
 
 func _dash(a: Vector2, b: Vector2, col: Color) -> void:
@@ -261,111 +424,94 @@ func _dash(a: Vector2, b: Vector2, col: Color) -> void:
 	draw_circle(b, 3.0, col)
 
 
-func _draw_wagon(w: Dictionary) -> void:
-	var c := iso(w["pos"])
-	var tdir := Vector2(-sin(float(w["a"])), cos(float(w["a"])))
-	var s := iso(w["pos"] + tdir * 7.0) - c
-	draw_colored_polygon(PackedVector2Array([c - s + Vector2(0, -6), c + s + Vector2(0, -6), c + s, c - s]), Color("#7a5530"))
-	draw_polyline(PackedVector2Array([c - s + Vector2(0, -6), c + s + Vector2(0, -6), c + s, c - s, c - s + Vector2(0, -6)]), INK, 1.0, true)
-	draw_circle(c - s * 0.7 + Vector2(0, 1), 2.2, Color("#3a2614"))
-	draw_circle(c + s * 0.7 + Vector2(0, 1), 2.2, Color("#3a2614"))
-
-
 func _tint(c: Color, m: Dictionary) -> Color:
 	return c.lerp(Color.WHITE, 0.6) if float(m["flash"]) > 0.0 else c
 
 
-func _draw_man(sq: Dictionary, m: Dictionary) -> void:
+func _draw_man(sq: Dictionary, m: Dictionary, fs: float) -> void:
 	var f := iso(m["pos"])
+	if f.x < -20 or f.y < -30 or f.x > size.x + 20 or f.y > size.y + 30:
+		return
 	var ph := float(m["ph"])
 	var sw := sin(ph) * 1.6 if m.get("moving", false) else 0.0
-	var dir := 1.0 if (iso(m["pos"] + sq["face"]) - f).x >= 0.0 else -1.0
-	var mounted: bool = sq["kind"] in ["rider", "nogai"]
-	draw_set_transform(f, 0.0, Vector2(1.0, 0.4))
-	draw_circle(Vector2.ZERO, 6.0 if mounted else 3.6, Color(0.2, 0.13, 0.06, 0.3))
+	var dir := 1.0 if (iso(m["pos"] + Vector2(sq["face"])) - f).x >= 0.0 else -1.0
+	draw_set_transform(f, 0.0, Vector2(fs, fs))
+	draw_set_transform(f, 0.0, Vector2(fs, fs * 0.4))
+	draw_circle(Vector2.ZERO, 3.4, Color(0.2, 0.13, 0.06, 0.28))
+	draw_set_transform(f, 0.0, Vector2(fs, fs))
+	var o := Vector2.ZERO
+	if sq["kind"] == "janissary":
+		draw_line(o + Vector2(0, -4), o + Vector2(-1 + sw * 0.6, 0), INK, 1.2)
+		draw_line(o + Vector2(0, -4), o + Vector2(1 - sw * 0.6, 0), INK, 1.2)
+		draw_colored_polygon(PackedVector2Array([o + Vector2(-1.8, -9), o + Vector2(1.8, -9), o + Vector2(2.6, -3), o + Vector2(-2.6, -3)]), _tint(Color("#2f4f8a"), m))
+		draw_circle(o + Vector2(0, -10.5), 1.6, Color("#d9b08a"))
+		draw_colored_polygon(PackedVector2Array([o + Vector2(-1.6, -11.5), o + Vector2(1.6, -11.5), o + Vector2(-0.5 * dir, -15), o + Vector2(-3 * dir, -12.5)]), Color("#f2eee4"))
+		if sq["engaged"]:
+			var a := -0.9 + sin(ph * 1.3) * 0.7
+			draw_line(o + Vector2(1.5 * dir, -7), o + Vector2(1.5 * dir, -7) + Vector2(cos(a) * dir, sin(a)) * 4.5, Color("#d0d0d0"), 1.0)
+		else:
+			draw_line(o + Vector2(1 * dir, -7), o + Vector2(6 * dir, -8), Color("#3a2a1e"), 1.0)
+	else:
+		var body: Color = CLOTH[int(sq["id"]) % CLOTH.size()]
+		if sq["kind"] == "naimyt":
+			body = Color("#e9e0c8")
+		elif sq["kind"] == "hero":
+			body = Color("#a8241e")
+		draw_line(o + Vector2(0, -4), o + Vector2(-1 + sw, 0), Color("#3a2a1e"), 1.3)
+		draw_line(o + Vector2(0, -4), o + Vector2(1 - sw, 0), Color("#3a2a1e"), 1.3)
+		draw_rect(Rect2(o + Vector2(-1.8, -9), Vector2(3.6, 5)), _tint(body, m))
+		draw_circle(o + Vector2(0, -10.5), 1.7, Color("#e8c4a0"))
+		if sq["kind"] == "naimyt":
+			draw_line(o + Vector2(-2.6, -11.8), o + Vector2(2.6, -11.8), Color("#d9b86a"), 1.2)
+		else:
+			draw_rect(Rect2(o + Vector2(-1.8, -13), Vector2(3.6, 1.8)), Color("#3a2a1e"))
+		if sq["engaged"]:
+			var a := -0.9 + sin(ph * 1.6) * 0.7
+			draw_line(o + Vector2(1.5 * dir, -7), o + Vector2(1.5 * dir, -7) + Vector2(cos(a) * dir, sin(a)) * 4.5, Color("#d0d0d0"), 1.0)
+		elif int(m["ammo"]) > 0:
+			draw_line(o + Vector2(1 * dir, -7), o + Vector2(6 * dir, -8), Color("#3a2a1e"), 1.0)
+		else:
+			draw_line(o + Vector2(1.5 * dir, -6), o + Vector2(4 * dir, -9), Color("#d0d0d0"), 1.0)
+	if float(m["flash"]) > 0.0 and int(m["ammo"]) >= 0 and not sq["engaged"]:
+		draw_circle(o + Vector2(7 * dir, -8), 1.6, Color(1, 0.85, 0.4, 0.9))
+	# патрони — жовті цятки над головою (лише у вибраних ватаг, щоб не рябіло)
+	if int(sq["id"]) in selected:
+		var am := mini(int(m["ammo"]), 6)
+		for j in am:
+			draw_circle(o + Vector2((j - (am - 1) / 2.0) * 2.4, -17), 0.9, Color("#f2c94c"))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	match sq["kind"]:
-		"rider", "nogai":
-			var horse := _tint(Color("#8a6a48") if sq["kind"] == "nogai" else Color("#5a3a22"), m)
-			var b := f + Vector2(0, -5)
-			draw_line(b + Vector2(-3, 1), f + Vector2(-3 + sw, 0), INK, 1.0)
-			draw_line(b + Vector2(3, 1), f + Vector2(3 - sw, 0), INK, 1.0)
-			draw_set_transform(b, 0.0, Vector2(1.0, 0.55))
-			draw_circle(Vector2.ZERO, 5.0, horse)
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-			draw_line(b + Vector2(4 * dir, -1), b + Vector2(6 * dir, -4), horse, 2.0)
-			var coat := _tint(Color("#3f6a4a") if sq["kind"] == "nogai" else Color("#9a2a2a"), m)
-			draw_rect(Rect2(b + Vector2(-1.5, -7), Vector2(3, 4)), coat)
-			draw_circle(b + Vector2(0, -8.5), 1.6, Color("#d9b08a"))
-			draw_colored_polygon(PackedVector2Array([b + Vector2(-1.8, -9), b + Vector2(1.8, -9), b + Vector2(0, -12.5)]), Color("#5a2a1a"))
-			draw_line(b + Vector2(1.5 * dir, -6), b + Vector2(1.5 * dir, -6) + Vector2(4 * dir, -3 + sin(ph * 1.6) * 2.0), Color("#dedede"), 1.0)
-		"janissary":
-			draw_line(f + Vector2(0, -4), f + Vector2(-1 + sw * 0.6, 0), INK, 1.2)
-			draw_line(f + Vector2(0, -4), f + Vector2(1 - sw * 0.6, 0), INK, 1.2)
-			draw_colored_polygon(PackedVector2Array([f + Vector2(-1.8, -9), f + Vector2(1.8, -9), f + Vector2(2.6, -3), f + Vector2(-2.6, -3)]), _tint(Color("#2f4f8a"), m))
-			draw_circle(f + Vector2(0, -10.5), 1.6, Color("#d9b08a"))
-			draw_colored_polygon(PackedVector2Array([f + Vector2(-1.6, -11.5), f + Vector2(1.6, -11.5), f + Vector2(-0.5 * dir, -15), f + Vector2(-3 * dir, -12.5)]), Color("#f2eee4"))
-			draw_line(f + Vector2(1 * dir, -7), f + Vector2(6 * dir, -8), Color("#3a2a1e"), 1.0)
-		_:
-			var body: Color = CLOTH[int(sq["id"]) % CLOTH.size()]
-			var legs := Color("#3a2a1e")
-			if sq["kind"] == "naimyt":
-				body = Color("#e9e0c8")
-			if int(m["pid"]) >= 0:
-				# отаман ватаги: господар у червоному, інші — темніший жупан і сині шаровари
-				body = Color("#a8241e") if sq["kind"] == "hero" else body.darkened(0.2)
-				legs = Color("#2f3f6e")
-			draw_line(f + Vector2(0, -4), f + Vector2(-1 + sw, 0), legs, 1.3)
-			draw_line(f + Vector2(0, -4), f + Vector2(1 - sw, 0), legs, 1.3)
-			draw_rect(Rect2(f + Vector2(-1.8, -9), Vector2(3.6, 5)), _tint(body, m))
-			draw_circle(f + Vector2(0, -10.5), 1.7, Color("#e8c4a0"))
-			if sq["kind"] == "naimyt":
-				draw_line(f + Vector2(-2.6, -11.8), f + Vector2(2.6, -11.8), Color("#d9b86a"), 1.2)
-			else:
-				draw_rect(Rect2(f + Vector2(-1.8, -13), Vector2(3.6, 1.8)), Color("#3a2a1e"))
-			if int(m["ammo"]) > 0 and float(m["cd"]) > 1.0:
-				draw_line(f + Vector2(1 * dir, -7), f + Vector2(6 * dir, -8), Color("#3a2a1e"), 1.0)
-			else:
-				var a := -0.9 + sin(ph * 1.6) * 0.7
-				draw_line(f + Vector2(1.5 * dir, -7), f + Vector2(1.5 * dir, -7) + Vector2(cos(a) * dir, sin(a)) * 4.5, Color("#d0d0d0"), 1.0)
 
 
-func _draw_fallen(sq: Dictionary, m: Dictionary) -> void:
+func _draw_fallen(sq: Dictionary, m: Dictionary, fs: float) -> void:
 	var f := iso(m["pos"])
-	var col: Color
-	match sq["kind"]:
-		"rider": col = Color("#7a3a2a")
-		"nogai": col = Color("#5a6a4a")
-		"janissary": col = Color("#4a5a7a")
-		"naimyt": col = Color("#a89c80")
-		_: col = Color("#5a4a3a")
-	if sq["kind"] in ["rider", "nogai"]:
-		draw_set_transform(f + Vector2(-4, 1), 0.0, Vector2(1.0, 0.45))
-		draw_circle(Vector2.ZERO, 4.5, Color("#5a4a3a"))
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	draw_line(f + Vector2(-3, 0), f + Vector2(3, -1), col, 2.0)
-	draw_circle(f + Vector2(4, -1), 1.3, Color("#b89a7a"))
+	if f.x < -20 or f.y < -20 or f.x > size.x + 20 or f.y > size.y + 20:
+		return
+	var col := Color("#4a5a7a") if sq["kind"] == "janissary" else (Color("#a89c80") if sq["kind"] == "naimyt" else Color("#5a4a3a"))
+	draw_set_transform(f, 0.0, Vector2(fs, fs))
+	draw_line(Vector2(-3, 0), Vector2(3, -1), col, 2.0)
+	draw_circle(Vector2(4, -1), 1.3, Color("#b89a7a"))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-func _draw_banner(sq: Dictionary) -> void:
-	# корогва над ватагою: свої — кольорові з ім'ям отамана, ворожі — темні
-	var lm: Array = sim.live_men(sq)
-	var top := INF
-	var c := Vector2.ZERO
-	for m in lm:
-		var p := iso(m["pos"])
-		c += p
-		top = minf(top, p.y)
-	c /= lm.size()
-	var base := Vector2(c.x, top - 16)
+func _draw_banner(sq: Dictionary, fs: float) -> void:
+	var lp := iso(sq["leader"])
+	var top := lp.y
+	for m in sim.live_men(sq):
+		top = minf(top, iso(m["pos"]).y)
+	var base := Vector2(lp.x, top - 14 * fs)
 	var col := squad_color(sq)
-	draw_line(base, base + Vector2(0, -14), INK, 1.2)
-	draw_colored_polygon(PackedVector2Array([base + Vector2(0, -14), base + Vector2(10, -11), base + Vector2(0, -8)]), col)
+	draw_line(base + Vector2(0, 10 * fs), base + Vector2(0, -14), INK, 1.4)
+	draw_colored_polygon(PackedVector2Array([base + Vector2(0, -14), base + Vector2(12, -10.5), base + Vector2(0, -7)]), col)
+	# смужка духу
+	var mo := clampf(float(sq["morale"]) / 100.0, 0.0, 1.0)
+	var bar := Rect2(base + Vector2(-16, -20), Vector2(32, 4))
+	draw_rect(bar, Color(0, 0, 0, 0.45))
+	draw_rect(Rect2(bar.position, Vector2(32 * mo, 4)), Color("#c0392b").lerp(Color("#5fb84a"), clampf(mo * 1.4, 0.0, 1.0)))
 	var am: int = sim.ammo(sq)
-	var txt: String = sq["name"] if sq["side"] == 0 else ""
-	if float(sq["range"]) > 0.0:
-		txt += (" " if txt != "" else "") + "⁍%d" % am
-	if txt != "":
-		var sel: bool = int(sq["id"]) in selected
-		draw_string(get_theme_default_font(), base + Vector2(-60, -17), txt, HORIZONTAL_ALIGNMENT_CENTER, 120, 14,
-			Color("#fff4cc") if sel else Color("#3a2914"))
+	var txt: String = (sq["name"] + " ") if sq["side"] == 0 else ""
+	txt += "%d" % sim.live_men(sq).size()
+	if am > 0:
+		txt += " ⁍%d" % am
+	var sel: bool = int(sq["id"]) in selected
+	draw_string(get_theme_default_font(), base + Vector2(-60, -24), txt, HORIZONTAL_ALIGNMENT_CENTER, 120, 13,
+		Color("#fff4cc") if sel else Color("#2e2112"))

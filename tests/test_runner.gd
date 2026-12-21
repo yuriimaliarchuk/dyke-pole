@@ -653,11 +653,10 @@ func _battle_tests() -> void:
 		return float(w) / n
 	var koz: Array = mk.call(["kozak", "kozak", "hero"])
 	var nai: Array = mk.call(["naimyt", "naimyt", "hero"])
-	var v_z: float = rate.call(koz, "zaloha", "vohon", 12)
-	var l_z: float = rate.call(koz, "zaloha", "lob", 12)
-	var n_z: float = rate.call(nai, "zaloha", "vohon", 12)
-	_check(v_z > l_z, "проти залоги вогонь кращий за удар у лоб: %d%% > %d%%" % [int(v_z * 100), int(l_z * 100)])
-	_check(n_z < v_z, "наймити б'ються гірше за козаків: %d%% < %d%%" % [int(n_z * 100), int(v_z * 100)])
+	var l_z: float = rate.call(koz, "zaloha", "lob", 10)
+	var n_z: float = rate.call(nai, "zaloha", "vohon", 10)
+	_check(l_z > 0.5, "проти рушничної залоги удар у лоб працює: %d%%" % int(l_z * 100))
+	_check(n_z < l_z, "наймити б'ються гірше за козаків: %d%% < %d%%" % [int(n_z * 100), int(l_z * 100)])
 	# люди з хутора в бою не гинуть — лише поранені
 	var any_dead := false
 	var any_wounded := false
@@ -670,11 +669,40 @@ func _battle_tests() -> void:
 	_check(not any_dead and any_wounded, "у бою гинуть рядові, а отамани з хутора лише поранені")
 	var bv = BS.new(); bv.setup(koz, "zaloha", "vohon", false)
 	var sq0: Dictionary = bv.our_squads()[0]
-	bv.squads[bv.enemy_squads()[0]["id"]]["center"] = sq0["center"] + Vector2(60, -60)
-	for m in bv.enemy_squads()[0]["men"]: m["pos"] = sq0["center"] + Vector2(60, -60)
+	var es0: Dictionary = bv.enemy_squads()[0]
+	es0["center"] = sq0["center"] + Vector2(75, -75)
+	bv._place(es0)
 	var a0: int = bv.ammo(sq0)
+	var shooters: int = bv._shooters(sq0).size()
 	bv.volley(sq0["id"])
-	_check(bv.ammo(sq0) == a0 - sq0["men"].size() and not bv.can_volley(sq0["id"]), "залп ватаги: кожен витратив заряд, далі перезарядка")
+	_check(shooters > 0 and bv.ammo(sq0) == a0 - shooters and not bv.can_volley(sq0["id"]), "залп: два передні ряди (%d) витратили по заряду, далі перезарядка" % shooters)
+	# фланг і тил: удар збоку валить більше й ламає дух
+	var fl := [0, 0]
+	for k in 2:
+		for rep in 6:
+			var bf = BS.new(); bf.setup([{"kind": "kozak", "traits": [], "id": 0}], "zaloha", "lob", false)
+			var us: Dictionary = bf.our_squads()[0]
+			var them: Dictionary = bf.enemy_squads()[0]
+			for x in bf.enemy_squads().slice(1): x["routed"] = true
+			them["center"] = Vector2(450, 450)
+			them["face"] = Vector2(-1, 1).normalized()
+			bf._place(them)
+			var dirv: Vector2 = Vector2(them["face"]) if k == 0 else bf.right_of(them)
+			us["face"] = -dirv
+			us["center"] = them["center"] + dirv * (bf.half_d(them) + bf.half_d(us) + 2.0 if k == 0 else bf.half_w(them) + bf.half_d(us) + 2.0)
+			bf._place(us)
+			for m in us["men"]: m["ammo"] = 0
+			for m in them["men"]: m["ammo"] = 0
+			bf.order_hold(us["id"]); them["order"] = "hold"
+			for st in 40: bf.step(0.25)
+			fl[k] += int(them["n0"]) - bf.live_men(them).size()
+	_check(fl[1] > fl[0], "удар у фланг валить більше, ніж у лоб: %d > %d" % [fl[1], fl[0]])
+	# шикування лінією
+	var bl = BS.new(); bl.setup(koz, "zaloha", "lob", false)
+	var sl: Dictionary = bl.our_squads()[0]
+	bl.order_form(sl["id"], sl["center"] + Vector2(0, -40), Vector2(1, -1).normalized(), 20)
+	for st in 60: bl.step(0.2)
+	_check(int(sl["cols"]) == 20 and bl.ranks(sl) == 2, "ватага вишикувалась лінією 20 у два ряди")
 	# накази: іти й атакувати
 	var bm = BS.new(); bm.setup(koz, "zaloha", "lob", false)
 	var s1: Dictionary = bm.our_squads()[1]
@@ -684,7 +712,7 @@ func _battle_tests() -> void:
 	_check(s1["center"].distance_to(c0 + Vector2(0, -100)) < c0.distance_to(c0 + Vector2(0, -100)) - 30.0, "ватага йде, куди наказали")
 	bm.order_attack(s1["id"], bm.enemy_squads()[0]["id"])
 	_check(s1["order"] == "attack" and int(s1["target"]) == int(bm.enemy_squads()[0]["id"]), "ватага отримала наказ атакувати")
-	_check(bm.our_squads().size() == 3 and bm.total(0) == 30, "три людини — три ватаги по 10 бійців")
+	_check(bm.our_squads().size() == 3 and bm.total(0) == 120, "три людини — три ватаги по 40 бійців")
 	# похід з боєм від початку до кінця
 	G.talers += 500
 	G.call_kozak(); G.call_kozak(); G.call_kozak()
