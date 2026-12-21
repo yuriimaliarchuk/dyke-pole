@@ -450,48 +450,107 @@ func _ready() -> void:
 	var face_before := G.portrait_key(c0)
 	G.hire(0)
 	_check(G.portrait_key(G.people[-1]) == face_before, "після найму обличчя те саме, що на ярмарку")
-	# рада й вибори кошового
+	# рада: старшина, кандидати, ролі, угоди, підкуп, обіцянки, посади, честь
 	G.reset_save(); G.popups.clear()
-	_check(G.kurens.size() == 10 and G.kosh_party == "volia", "10 куренів, кошовий від волі")
-	_check(G.agitate_reason("irkliiv", false) == "Спершу обери свою сторону", "без сторони не агітують")
-	G.set_my_party("moskva")
-	_check(G.my_party == "", "за Московію агітувати не можна")
-	G.set_my_party("volia")
-	G.vplyv = 20
-	G.agitate("irkliiv", false)
-	var ki = G.kuren_by_id("irkliiv")
-	_check(ki["party"] == "volia" and int(ki["strength"]) == G.AGITATE_SHIFT and G.vplyv == 15, "агітація схилила невизначений курінь")
-	_check(G.agitate_reason("irkliiv", false).begins_with("Курінь ще пам'ятає"), "курінь не можна агітувати двічі за добу")
-	var kp = G.kuren_by_id("poltava")
-	G.talers = 200; G.res["honey"] = 30
-	G.agitate("poltava", true)
-	_check(kp["party"] == "moskva" and int(kp["strength"]) == 30 - G.TREAT_SHIFT, "пригощання підточило промосковський курінь: %s %d" % [kp["party"], int(kp["strength"])])
-	var log0: int = G.log_lines.size() if "log_lines" in G else 0
-	G.advance(3600 * 25)
-	_check(G.agitate_reason("irkliiv", false) == "" or G.vplyv < G.AGITATE_VPLYV, "за добу курінь знову слухає")
-	# кандидат
-	_check(G.candidate_reason().begins_with("Балотуються"), "молодий козак не балотується")
-	G.vplyv = 200
-	G.become_candidate()
-	_check(G.candidate, "знатний товариш висунувся")
-	# усі курені за волю — перемога й кошовий
-	for k in G.kurens:
-		k["party"] = "volia"; k["strength"] = 80
+	_check(G.kurens.size() == 10 and G.npcs.size() == 12 and G.posts["kosh"] != "" and G.phase() == "between", "рада: 10 куренів, 12 старшин, кошовий є, між виборами")
+	_check(G.sway_reason("irkliiv", "talk").begins_with("Кампанія"), "між виборами курені не агітують")
+	# висування
+	G.election_at = G.clock + G.CAMPAIGN_H * 3600.0 - 10.0
+	G.advance(60)
+	_check(G.nominated and G.candidates.size() >= 2 and G.phase() == "campaign", "висування: кандидатів %d" % G.candidates.size())
+	var r_c0: String = G.candidates[0]
+	_check(G.sway_reason("irkliiv", "talk") == "Спершу обери, за кого ти", "без ролі курені не схиляють")
+	# спонсор з угодою
+	G.talers = 1000; G.res["honey"] = 50; G.vplyv = 100
+	G.sponsor(r_c0, 150, "duty")
+	_check(G.stance["kind"] == "sponsor" and G.npc_by_id(r_c0)["funds"] >= 150 and G.talers == 850, "фінансуєш кандидата з угодою")
+	_check(G.endorse_reason(r_c0) != "" and G.candidate_reason() != "", "одна роль на цикл")
+	G.sponsor(r_c0, 50, "post")
+	_check(G.stance["paid"] == 200 and G.stance["deal"] == "duty", "можна докинути тому самому, угода та сама")
+	# схилити курінь за свого
+	var r_kk = G.kuren_by_id("pashkiv")
+	G.sway("pashkiv", "treat")
+	_check(r_kk["cand"] == r_c0 and int(r_kk["strength"]) > 0, "пригощений курінь за твого кандидата")
+	_check(G.sway_reason("pashkiv", "talk").begins_with("Курінь ще пам'ятає"), "раз на добу на курінь")
+	_check(G.sway_reason("irkliiv", "promise") == "Посади обіцяє лише сам кандидат", "спонсор посад не обіцяє")
+	# підкуп: з ризиком скандалу
+	var r_scandals := 0
+	for i in 40:
+		G.talers = 1000
+		var r_k2 = G.kurens[i % 10]
+		r_k2["cool_until"] = 0.0
+		var r_h0 := G.honor
+		G.sway(r_k2["id"], "bribe")
+		if G.honor < r_h0:
+			r_scandals += 1
+		G.honor = 50.0
+	_check(r_scandals > 3 and r_scandals < 20, "підкуп часом викривають: %d з 40" % r_scandals)
+	# чесний виконує угоду
 	G.popups.clear()
-	var v0 := G.vplyv
+	G.npc_by_id(r_c0)["trait"] = "chesnyi"
+	for k in G.kurens:
+		k["cand"] = r_c0; k["strength"] = 90
 	G.hold_election()
-	_check(G.kosh_party == "volia" and G.is_kosh and G.vplyv == v0 + G.KOSH_VPLYV and not G.candidate, "тебе обрали кошовим")
-	_check(G.election_at > G.clock + (G.YEAR_H - 1) * 3600.0, "наступні вибори через рік гри")
-	# політика
-	G.kosh_party = "porta"
-	_check(absf(G.duty() - 0.05) < 0.001 and G.expedition_reason("war", 2).begins_with("Кошовий у мирі"), "пропортовий кошовий: мито 5%, походи заборонені")
-	G.kosh_party = "korona"
-	_check(G.buy_price("fish") < int(G.RES["fish"]["buy"]) or int(G.RES["fish"]["buy"]) <= 2, "прокоронний: дешевше на ярмарку")
-	G.kosh_party = "moskva"
-	var ly0: float = G.lyho
-	G.advance(3600 * 25)
-	_check(absf(G.duty() - 0.25) < 0.001 and G.lyho > ly0, "промосковський: мито 25%, лихо росте")
+	_check(G.posts["kosh"] == r_c0 and G.duty() == 0.0 and not G.nominated, "чесний переміг і дав пільгу на мито")
+	_check(G.election_at > G.clock + (G.YEAR_H - 1) * 3600.0, "наступна рада через рік гри")
+	# підступний може не виконати
+	var r_broken := 0
+	for i in 30:
+		G.duty_free_until = 0.0
+		G.election_at = G.clock + 1.0; G.nominate()
+		var r_cc: String = G.candidates[0]
+		G.npc_by_id(r_cc)["trait"] = "pidstupnyi"
+		G.talers = 500; G.honor = 60.0
+		G.sponsor(r_cc, 50, "duty")
+		for k in G.kurens:
+			k["cand"] = r_cc; k["strength"] = 90
+		G.popups.clear()
+		G.hold_election()
+		if G.duty_free_until <= G.clock:
+			r_broken += 1
+	_check(r_broken > 8 and r_broken < 28, "підступний не дотримав слова %d з 30" % r_broken)
+	# сам кандидат, обіцянки, перемога й призначення
+	G.popups.clear()
+	G.election_at = G.clock + 1.0; G.nominate()
+	G.vplyv = 500; G.talers = 2000; G.res["honey"] = 100
+	G.set_my_party("volia")
+	G.become_candidate()
+	_check(G.candidate and G.stance["kind"] == "self", "висунувся сам")
+	G.sway("irkliiv", "promise")
+	G.sway("kaniv", "promise")
+	_check(G.promises_made() == 2, "дві обіцянки посад")
+	for k in G.kurens:
+		k["cand"] = "player"; k["strength"] = 90
+	G.popups.clear()
+	G.hold_election()
+	_check(G.is_kosh and G.kosh_party == "volia" and G.pending_appoint.size() == 5, "тебе обрали кошовим, треба роздати 5 посад")
+	var r_hb := G.honor
+	G.appoint("suddia", "otaman:irkliiv")
+	var r_opts := G.appoint_options()
+	for p in G.pending_appoint.duplicate():
+		for o in G.appoint_options():
+			if not o.begins_with("otaman:"):
+				G.appoint(p, o)
+				break
+	_check(G.pending_appoint.is_empty() and G.honor < r_hb + 5.0 and G.kuren_by_id("kaniv")["grudge"], "одну обіцянку виконав, другу порушив — честь і образа")
+	# наказ кошового
+	G.talers = 0
+	G.issue_decree("podatok")
+	_check(G.talers == 150 and G.decree_reason() != "", "наказ: податок, раз на сезон")
+	G.issue_decree("pokhid")
+	_check(G.decree["id"] == "podatok", "другий наказ за сезон не діє")
+	# посади: купівля, влада
+	G.posts["kosh"] = G.npcs[0]["id"]; G._sync_flags()
+	G.npcs[0]["trait"] = "zhadibnyi"; G.npcs[0]["rel"] = 0
+	G.talers = 1000
+	var r_pr := G.buy_post_price("pysar")
+	G.buy_post("pysar")
+	_check(G.has_post("pysar") and r_pr < int(G.SICH["posts"]["pysar"]["price"]), "у жадібного кошового купив посаду писаря дешевше: %d" % r_pr)
+	G.posts["oboz"] = "player"
+	_check(G.supplies_need("trade", 2, "solonyi") < int(ceil(2 * 24 * G.FOOD_PER_PERSON_H)), "обозний: припасів менше")
+	G.npcs[0]["trait"] = "chesnyi"
+	_check(G.buy_post_reason("osavul").ends_with("посадами не торгує"), "чесний посад не продає")
 	G.save_game(); G.load_game()
-	_check(G.kosh_party == "moskva" and G.kurens.size() == 10, "рада зберігається")
+	_check(G.has_post("pysar") and G.npcs.size() == 12 and G.honor >= 0.0, "рада зберігається")
 	G.reset_save()
 	get_tree().quit()
