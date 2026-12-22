@@ -74,7 +74,7 @@ func _think(sq: Dictionary) -> void:
 		if tg != null:
 			# «Бій без мене»: проти рушничної лінії найкраще одразу в шаблі, бігом на останніх кроках
 			sq["melee_mode"] = true
-			sq["run"] = sq["center"].distance_to(tg["center"]) < 110.0
+			sq["run"] = sq.get("run_mode", false) or sq["center"].distance_to(tg["center"]) < 110.0
 
 
 func _turn(sq: Dictionary, want: Vector2, dt: float, rate := 0.9) -> void:

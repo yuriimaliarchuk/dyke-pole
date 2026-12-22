@@ -235,6 +235,11 @@ func _open_battle(eid: int, tac: String, test_enemy := "zaloha") -> void:
 		"hold": func():
 			for id in sel_ids.call():
 				b.order_hold(id),
+		"run": func():
+			var on: bool = not _all_selected(b, "run_mode")
+			for id in sel_ids.call():
+				b.set_run_mode(id, on),
+		"speed": func(): _battle_view.cycle_speed(),
 		"charge": func(): b.attack_all(),
 		"pause": func(): _battle_view.paused = not _battle_view.paused,
 		"retreat": func(): b.retreat(),
@@ -300,13 +305,18 @@ func _update_battle_ui() -> void:
 	else:
 		vb.kind = "volley"
 		vb.disabled = b.done or not can_v
-		vb.tooltip_text = "Залп! (V)"
+		vb.tooltip_text = "Залп! (Shift+V)"
 	vb.queue_redraw()
 	_battle_btns["fire"].disabled = b.done or none
 	_battle_btns["fire"].set_active(_all_selected(b, "fire_at_will"))
 	_battle_btns["melee"].disabled = b.done or none
 	_battle_btns["melee"].set_active(_all_selected(b, "melee_mode"))
 	_battle_btns["hold"].disabled = b.done or none or b.deploying
+	_battle_btns["run"].disabled = b.done or none
+	_battle_btns["run"].set_active(_all_selected(b, "run_mode"))
+	_battle_btns["speed"].speed_label = _battle_view.time_scale
+	_battle_btns["speed"].set_active(_battle_view.time_scale > 1.0)
+	_battle_btns["speed"].disabled = b.done
 	_battle_btns["charge"].disabled = b.done or b.deploying
 	var pb = _battle_btns["pause"]
 	pb.kind = "play" if _battle_view.paused else "pause"
@@ -323,7 +333,7 @@ func _all_selected(b, key: String) -> bool:
 	if _battle_view.selected.is_empty():
 		return false
 	for id in _battle_view.selected:
-		if not b.squad_by_id(id)[key]:
+		if not b.squad_by_id(id).get(key, false):
 			return false
 	return true
 

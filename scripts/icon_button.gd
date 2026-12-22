@@ -10,6 +10,7 @@ extends Button
 		kind = v
 		queue_redraw()
 var active := false
+var speed_label := 1.0   # для kind = "speed"
 const LIGHT := Color("#f2e6c8")
 const GOLD := Color("#f0c24a")
 const DARK := Color(0.08, 0.05, 0.02, 0.85)
@@ -105,6 +106,20 @@ func _draw() -> void:
 			draw_arc(o, 10, PI * 1.15, PI * 1.95, 16, col, 2.4, true)
 			_poly(PackedVector2Array([o + Vector2(-14, -1), o + Vector2(-6, -1), o + Vector2(-10, 6)]), col)
 			_poly(PackedVector2Array([o + Vector2(14, 1), o + Vector2(6, 1), o + Vector2(10, -6)]), col)
+		"run":       # бігун
+			_circ(o + Vector2(3, -11), 3.2, col)
+			_ln(o + Vector2(1, -6), o + Vector2(-3, 3), col, 2.6)          # тулуб
+			_ln(o + Vector2(-3, 3), o + Vector2(4, 7), col, 2.4)           # стегно вперед
+			_ln(o + Vector2(4, 7), o + Vector2(2, 13), col, 2.4)
+			_ln(o + Vector2(-3, 3), o + Vector2(-8, 8), col, 2.4)          # нога назад
+			_ln(o + Vector2(-8, 8), o + Vector2(-13, 7), col, 2.4)
+			_ln(o + Vector2(0, -4), o + Vector2(7, -1), col, 2.2)          # рука
+			_ln(o + Vector2(0, -4), o + Vector2(-7, -3), col, 2.2)
+		"speed":     # швидкість гри: ×1 / ×2 / ×3
+			var f := get_theme_default_font()
+			var t := "×%d" % int(speed_label)
+			draw_string_outline(f, o + Vector2(-13, 7), t, HORIZONTAL_ALIGNMENT_CENTER, 26, 19, 5, DARK)
+			draw_string(f, o + Vector2(-13, 7), t, HORIZONTAL_ALIGNMENT_CENTER, 26, 19, col)
 		"all":       # три фігурки — усі ватаги
 			for i in 3:
 				var x := -10.0 + i * 10.0

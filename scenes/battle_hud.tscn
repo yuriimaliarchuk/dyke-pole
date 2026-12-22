@@ -98,7 +98,7 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -390.0
+offset_left = -474.0
 offset_top = -52.0
 offset_right = -12.0
 offset_bottom = -12.0
@@ -118,7 +118,7 @@ kind = "all"
 [node name="volley" type="Button" parent="Orders"]
 custom_minimum_size = Vector2(40, 40)
 layout_mode = 2
-tooltip_text = "Залп! (V)"
+tooltip_text = "Залп! (Shift+V)"
 focus_mode = 0
 flat = true
 script = ExtResource("1")
@@ -127,7 +127,7 @@ kind = "volley"
 [node name="fire" type="Button" parent="Orders"]
 custom_minimum_size = Vector2(40, 40)
 layout_mode = 2
-tooltip_text = "Стрільба за готовністю (F)"
+tooltip_text = "Стрільба за готовністю (Shift+2)"
 focus_mode = 0
 flat = true
 script = ExtResource("1")
@@ -136,16 +136,25 @@ kind = "fire"
 [node name="melee" type="Button" parent="Orders"]
 custom_minimum_size = Vector2(40, 40)
 layout_mode = 2
-tooltip_text = "Рукопашна (R)"
+tooltip_text = "Рукопашна (F). Alt + права кнопка по ворогу — одразу в шаблі"
 focus_mode = 0
 flat = true
 script = ExtResource("1")
 kind = "melee"
 
+[node name="run" type="Button" parent="Orders"]
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+tooltip_text = "Біг (R): ватага бігає на всі накази, доки не вимкнеш"
+focus_mode = 0
+flat = true
+script = ExtResource("1")
+kind = "run"
+
 [node name="hold" type="Button" parent="Orders"]
 custom_minimum_size = Vector2(40, 40)
 layout_mode = 2
-tooltip_text = "Стояти (H)"
+tooltip_text = "Стояти (Backspace)"
 focus_mode = 0
 flat = true
 script = ExtResource("1")
@@ -168,6 +177,15 @@ focus_mode = 0
 flat = true
 script = ExtResource("1")
 kind = "pause"
+
+[node name="speed" type="Button" parent="Orders"]
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+tooltip_text = "Швидкість гри ×1 / ×2 / ×3 (Ctrl+T)"
+focus_mode = 0
+flat = true
+script = ExtResource("1")
+kind = "speed"
 
 [node name="retreat" type="Button" parent="Orders"]
 custom_minimum_size = Vector2(40, 40)

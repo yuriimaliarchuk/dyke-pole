@@ -20,7 +20,7 @@ func order_move(id: int, dest: Vector2) -> void:
 	sq["dest_face"] = Vector2.ZERO
 	sq["target"] = -1
 	sq["hold_bonus"] = false
-	sq["run"] = false
+	sq["run"] = bool(sq.get("run_mode", false))
 
 
 ## Шикування: стати лінією з центром dest, обличчям у face, шириною cols бійців.
@@ -44,7 +44,7 @@ func order_attack(id: int, target_id: int) -> void:
 	sq["order"] = "attack"
 	sq["target"] = target_id
 	sq["hold_bonus"] = false
-	sq["run"] = false
+	sq["run"] = bool(sq.get("run_mode", false))
 
 
 ## «Стояти»: ватага зупиняється й тримає стрій (оборона ×1.3), стріляє по тих, хто в досяжності.
@@ -138,3 +138,13 @@ func retreat() -> void:
 		sq["routed"] = true
 	log.append("Наказ відступати. Винесли поранених, кого змогли.")
 	_finish(false)
+
+
+## Режим бігу (R, як у Total War): ватага бігає на всі наступні накази, доки не вимкнути.
+func set_run_mode(id: int, on: bool) -> void:
+	var sq = squad_by_id(id)
+	if sq == null or sq["side"] != 0:
+		return
+	sq["run_mode"] = on
+	if sq["order"] in ["move", "attack"]:
+		sq["run"] = on

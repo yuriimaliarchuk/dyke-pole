@@ -148,8 +148,17 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): kp.y -= 1
 	if kp != Vector2.ZERO:
 		_pan_screen(kp * 500.0 * delta)
+	if not Input.is_key_pressed(KEY_CTRL) and not Input.is_key_pressed(KEY_META):
+		if Input.is_key_pressed(KEY_Z):
+			_zoom_at(size / 2.0, 1.0 + 1.6 * delta)
+		if Input.is_key_pressed(KEY_X):
+			_zoom_at(size / 2.0, 1.0 / (1.0 + 1.6 * delta))
+		if Input.is_key_pressed(KEY_C):
+			_tilt(-1.0 * delta)
+		if Input.is_key_pressed(KEY_V) and not Input.is_key_pressed(KEY_SHIFT):
+			_tilt(1.0 * delta)
 	if not sim.done and not paused:
-		var left := delta
+		var left := delta * time_scale
 		while left > 0.0:
 			var dt := minf(0.05, left)
 			sim.step(dt)
@@ -307,7 +316,10 @@ func _gui_input(ev: InputEvent) -> void:
 			_zoom_at((a + bb) / 2.0, a.distance_to(bb) / old_d)
 
 
-## Гарячі клавіші: P — пауза, затиснутий пробіл — показати накази всіх ватаг, Ctrl/Cmd+A — усі, 1–9 — ватага за номером.
+## Гарячі клавіші, як у Total War (Shogun 2 і новіші):
+## R — біг, F — рукопашна, Shift+2 — стрільба за готовністю, Backspace — стояти, Shift+V — залп,
+## P — пауза, Ctrl+T — швидкість гри, затиснутий пробіл — накази всіх ватаг, Ctrl/Cmd+A — усі, 1–9 — ватага за номером.
+## Камера: WASD — рух, Q/E — оберт, Z/X — ближче/далі, C/V — нахил (3D).
 func _input(ev: InputEvent) -> void:
 	if sim == null or not is_visible_in_tree() or sim.done:
 		return
@@ -322,22 +334,17 @@ func _input(ev: InputEvent) -> void:
 		elif ev.keycode in [KEY_P, KEY_PAUSE]:
 			paused = not paused
 			get_viewport().set_input_as_handled()
+		elif ev.keycode == KEY_T and (ev.ctrl_pressed or ev.meta_pressed):
+			cycle_speed()
+			get_viewport().set_input_as_handled()
 		elif ev.keycode == KEY_SPACE:
 			get_viewport().set_input_as_handled()   # затиснутий пробіл показує накази (див. show_all_orders)
 		elif ev.keycode == KEY_A and (ev.ctrl_pressed or ev.meta_pressed):
 			select_all()
 			get_viewport().set_input_as_handled()
-		elif ev.keycode in [KEY_F, KEY_R, KEY_V, KEY_H] and not selected.is_empty():
-			var key := "fire_at_will" if ev.keycode == KEY_F else "melee_mode"
-			var all_on := selected.all(func(id): return sim.squad_by_id(id)[key])
-			for id in selected:
-				match ev.keycode:
-					KEY_F: sim.set_fire_at_will(id, not all_on)
-					KEY_R: sim.set_melee(id, not all_on)
-					KEY_V: sim.volley(id)
-					KEY_H: sim.order_hold(id)
+		elif not selected.is_empty() and _unit_key(ev):
 			get_viewport().set_input_as_handled()
-		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9:
+		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9 and not ev.shift_pressed:
 			var ours: Array = sim.our_squads()
 			var i: int = ev.keycode - KEY_1
 			if i < ours.size() and sim.active(ours[i]):
@@ -391,14 +398,17 @@ func order_at(screen: Vector2, run := false) -> void:
 	var w := world(screen)
 	var sq = _squad_at(w)
 	if sq != null and sq["side"] == 1:
+		var melee := Input.is_key_pressed(KEY_ALT)   # Alt + права кнопка по ворогу — у шаблі, як у Total War
 		for id in selected:
+			if melee:
+				sim.set_melee(id, true)
 			sim.order_attack(id, int(sq["id"]))
-			sim.squad_by_id(id)["run"] = run
+			sim.squad_by_id(id)["run"] = run or bool(sim.squad_by_id(id).get("run_mode", false))
 		_marks.append({"pos": sq["center"], "t": 0.0, "col": Color("#e04a2a")})
 	else:
 		_move_group(w)
 		for id in selected:
-			sim.squad_by_id(id)["run"] = run
+			sim.squad_by_id(id)["run"] = run or bool(sim.squad_by_id(id).get("run_mode", false))
 
 
 ## Клік лівою або тап.
@@ -540,3 +550,44 @@ func shot_at(s: Dictionary, k: float) -> Array:
 func shot_k(s: Dictionary) -> float:
 	var d := maxf(0.001, float(s.get("d", 0.2)))
 	return 1.0 - float(s["t"]) / d
+
+
+## Накази вибраним ватагам з клавіатури. Повертає true, якщо клавіша — наказ.
+func _unit_key(ev: InputEventKey) -> bool:
+	var toggle := func(field: String, setter: Callable) -> void:
+		var all_on := selected.all(func(id): return bool(sim.squad_by_id(id).get(field, false)))
+		for id in selected:
+			setter.call(id, not all_on)
+	match ev.keycode:
+		KEY_R:
+			toggle.call("run_mode", sim.set_run_mode)
+		KEY_F:
+			toggle.call("melee_mode", sim.set_melee)
+		KEY_2:
+			if not ev.shift_pressed:
+				return false
+			toggle.call("fire_at_will", sim.set_fire_at_will)
+		KEY_V:
+			if not ev.shift_pressed:
+				return false
+			for id in selected:
+				sim.volley(id)
+		KEY_BACKSPACE:
+			for id in selected:
+				sim.order_hold(id)
+		_:
+			return false
+	return true
+
+
+## Швидкість гри: ×1 → ×2 → ×3 → ×1 (Ctrl+T, як у Total War).
+var time_scale := 1.0
+
+
+func cycle_speed() -> void:
+	time_scale = 2.0 if time_scale == 1.0 else (3.0 if time_scale == 2.0 else 1.0)
+
+
+## Нахил камери (C/V). У 2D нахилу нема.
+func _tilt(_d: float) -> void:
+	pass

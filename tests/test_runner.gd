@@ -804,6 +804,7 @@ func _dev_tests() -> void:
 	_save_tests()
 	_gear_tests()
 	_rank_fire_tests()
+	_run_mode_tests()
 	var tb = G.dev.dev_battle("zaloha", "")
 	var n_before := G.people.size()
 	tb.run_auto()
@@ -1076,3 +1077,23 @@ func _rank_fire_tests() -> void:
 		res[ut] = [shots, fired_back, front.all(func(m): return true)]
 	_check(not res["kozaky"][1], "козаки стріляють лише першою шеренгою")
 	_check(res["strilci"][1] and res["strilci"][0] > res["kozaky"][0] * 2, "стрільці — шеренгами по черзі: %d пострілів за 10 с проти %d" % [res["strilci"][0], res["kozaky"][0]])
+
+
+## Режим бігу (R): ватага бігає на всі накази, доки не вимкнути; без нього — кроком.
+func _run_mode_tests() -> void:
+	var BS = load("res://scripts/battle.gd")
+	var b = BS.new()
+	b.setup([{"kind": "kozak", "traits": [], "id": 0, "name": "А"}], "zaloha", "", false, 1, {"weather": "clear"})
+	b.begin()
+	var us: Dictionary = b.our_squads()[0]
+	b.order_move(us["id"], Vector2(us["center"]) + Vector2(50, 0))
+	var walk: bool = not us["run"]
+	b.set_run_mode(us["id"], true)
+	var now_runs: bool = us["run"]
+	b.order_move(us["id"], Vector2(us["center"]) + Vector2(-50, 0))
+	var keeps: bool = us["run"]
+	b.order_attack(us["id"], b.enemy_squads()[0]["id"])
+	var attack_runs: bool = us["run"]
+	b.set_run_mode(us["id"], false)
+	b.order_move(us["id"], Vector2(us["center"]) + Vector2(0, 30))
+	_check(walk and now_runs and keeps and attack_runs and not us["run"], "біг (R): вмикається одразу, тримається на нових наказах, вимикається")

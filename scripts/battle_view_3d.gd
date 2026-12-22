@@ -414,6 +414,13 @@ func _zoom_at(screen: Vector2, f: float) -> void:
 	_update_cam()
 
 
+func _tilt(d: float) -> void:
+	if cam3 == null:
+		return
+	_pitch = clampf(_pitch + d, 0.2, 1.15)
+	_update_cam()
+
+
 func _pan_screen(d: Vector2) -> void:
 	if cam3 == null:
 		return
