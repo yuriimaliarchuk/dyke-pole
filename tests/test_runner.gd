@@ -635,7 +635,22 @@ func _ready() -> void:
 	get_tree().quit()
 
 
+## Тести механіки стрільби порівнюють «звичайну» ватагу з шеренговою. Що в data/battle.json
+## увімкнено козакам — справа балансу, тому тут козаків на час тесту робимо звичайними.
+func _classic_fire(on: bool) -> void:
+	var BS = load("res://scripts/battle.gd")
+	if on:
+		_keep_rank_fire = BS.UTYPES["kozaky"].get("rank_fire", false)
+		BS.UTYPES["kozaky"]["rank_fire"] = false
+	else:
+		BS.UTYPES["kozaky"]["rank_fire"] = _keep_rank_fire
+
+
+var _keep_rank_fire := false
+
+
 func _battle_tests() -> void:
+	_classic_fire(true)
 	G.reset_save(); G.popups.clear(); _start_kitchen()
 	var BS = load("res://scripts/battle.gd")
 	# баланс: табір проти кінноти, засідка й удар проти залоги, наймити слабші за козаків
@@ -799,11 +814,14 @@ func _dev_tests() -> void:
 	var am0: int = bf2.ammo(u2)
 	for st in 25: bf2.step(0.2)
 	_check(bf2.live_men(u2).all(func(m): return int(m["ammo"]) == bf2.AMMO) and (u2["engaged"] or bf2.live_men(e2).size() < e2["men"].size()), "рукопашна: біжать у шаблі, набоїв не витрачають")
+	_classic_fire(false)
 	_battle_tests2()
 	_data_tests()
 	_save_tests()
 	_gear_tests()
+	_classic_fire(true)
 	_rank_fire_tests()
+	_classic_fire(false)
 	_formation_tests()
 	_run_mode_tests()
 	var tb = G.dev.dev_battle("zaloha", "")
