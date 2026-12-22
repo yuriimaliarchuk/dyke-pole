@@ -307,21 +307,23 @@ func _gui_input(ev: InputEvent) -> void:
 			_zoom_at((a + bb) / 2.0, a.distance_to(bb) / old_d)
 
 
-## Гарячі клавіші: пробіл — пауза, Ctrl/Cmd+A — усі, 1–9 — ватага за номером.
+## Гарячі клавіші: P — пауза, затиснутий пробіл — показати накази всіх ватаг, Ctrl/Cmd+A — усі, 1–9 — ватага за номером.
 func _input(ev: InputEvent) -> void:
 	if sim == null or not is_visible_in_tree() or sim.done:
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
-		if sim.deploying and ev.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
+		if sim.deploying and ev.keycode in [KEY_ENTER, KEY_KP_ENTER]:
 			sim.begin()
 			get_viewport().set_input_as_handled()
 		elif sim.deploying and ev.keycode == KEY_T:
 			for id in selected:
 				sim.next_type(id)
 			get_viewport().set_input_as_handled()
-		elif ev.keycode == KEY_SPACE:
+		elif ev.keycode in [KEY_P, KEY_PAUSE]:
 			paused = not paused
 			get_viewport().set_input_as_handled()
+		elif ev.keycode == KEY_SPACE:
+			get_viewport().set_input_as_handled()   # затиснутий пробіл показує накази (див. show_all_orders)
 		elif ev.keycode == KEY_A and (ev.ctrl_pressed or ev.meta_pressed):
 			select_all()
 			get_viewport().set_input_as_handled()
@@ -450,10 +452,21 @@ func _sorted_along(axis: Vector2) -> Array:
 
 ## Протягнули лінію від a до b: вибрані ватаги стають на неї, ширина — за довжиною, обличчям до ворога.
 func form_line(a: Vector2, b: Vector2) -> void:
+	var plan := plan_line(a, b)
+	for p in plan:
+		sim.order_form(p["id"], p["center"], p["face"], p["cols"])
+	if not plan.is_empty():
+		_marks.append({"pos": (a + b) / 2.0, "t": 0.0, "col": Color("#f2e6b0")})
+
+
+## Де стане кожна вибрана ватага, якщо протягнути лінію від a до b: [{id, center, face, cols}].
+## Те саме бачить гравець, поки тягне (крапки бійців), і те саме отримує ватага як наказ.
+func plan_line(a: Vector2, b: Vector2) -> Array:
+	var out: Array = []
 	var line := b - a
 	var L := line.length()
-	if L < 4.0:
-		return
+	if L < 4.0 or selected.is_empty():
+		return out
 	var along := line / L
 	var face := along.rotated(-PI / 2)
 	var foe: Vector2 = sim.enemy_centroid(0)
@@ -469,11 +482,40 @@ func form_line(a: Vector2, b: Vector2) -> void:
 	for id in ids:
 		var sq = sim.squad_by_id(id)
 		var share: float = usable * sim.live_men(sq).size() / float(maxi(1, men))
-		var cols := maxi(3, int(round(share / sim.SP)))
-		var c: Vector2 = a + along * (pos + share / 2.0)
-		sim.order_form(id, c, face, cols)
+		var cols := clampi(int(round(share / float(sq["sp"]))), 3, maxi(3, sim.live_men(sq).size()))
+		out.append({"id": id, "center": a + along * (pos + share / 2.0), "face": face, "cols": cols})
 		pos += share + gap
-	_marks.append({"pos": (a + b) / 2.0, "t": 0.0, "col": Color("#f2e6b0")})
+	return out
+
+
+## Крапки бійців ватаги, якщо вона стане в center обличчям у face шириною cols (точки поля).
+func formation_dots(sq: Dictionary, center: Vector2, face: Vector2, cols: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var n: int = sim.live_men(sq).size()
+	if n == 0:
+		return pts
+	var ce := clampi(cols, 1, n)
+	var rk := int(ceil(float(n) / ce))
+	var sp := float(sq["sp"])
+	var f := face.normalized()
+	var right := f.rotated(PI / 2)
+	for i in n:
+		var r := i / ce
+		var c := i % ce
+		var row_n := mini(ce, n - r * ce)
+		pts.append(center + right * (c - (row_n - 1) / 2.0) * sp + f * ((rk - 1) / 2.0 - r) * sp)
+	return pts
+
+
+## Куди йде ватага зараз (для крапок): ціль маршу, обличчя й ширина.
+func dest_of(sq: Dictionary) -> Dictionary:
+	var face: Vector2 = sq["dest_face"] if Vector2(sq["dest_face"]) != Vector2.ZERO else Vector2(sq["face"])
+	return {"center": sq["dest"], "face": face, "cols": int(sq["cols"])}
+
+
+## Пробіл затиснуто: як у Total War — підсвічені всі наші ватаги й місця, куди вони йдуть.
+func show_all_orders() -> bool:
+	return Input.is_key_pressed(KEY_SPACE) and is_visible_in_tree() and not sim.done
 
 
 ## Скільки живе хмарка: дим пострілу тримається довго, як у Empire; пил від кулі — мить.

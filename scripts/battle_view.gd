@@ -73,16 +73,28 @@ func _draw_weather() -> void:
 ## Під ногами: контури вибраних, лінії наказів, позначки, рамка вибору, лінія шикування.
 func _draw_orders() -> void:
 	_draw_zone()
-	for id in selected:
-		var sq = sim.squad_by_id(id)
-		_draw_footprint(sq, Color(1, 0.95, 0.6, 0.85))
+	var all := show_all_orders()
+	for sq in sim.our_squads():
+		if not sim.active(sq):
+			continue
+		var sel: bool = int(sq["id"]) in selected
+		if not sel and not all:
+			continue
+		var col := Color(1, 0.95, 0.6, 0.85) if sel else Color(squad_color(sq).lightened(0.35), 0.85)
+		_draw_footprint(sq, col)
 		if sq["order"] == "move":
-			_dash(iso(sq["center"]), iso(sq["dest"]), Color(1, 0.95, 0.7, 0.8))
-			_draw_ghost(sq)
+			_dash(iso(sq["center"]), iso(sq["dest"]), Color(col, 0.75))
+			var d := dest_of(sq)
+			_draw_dots(formation_dots(sq, d["center"], d["face"], d["cols"]), Color(col, 0.9), d["center"], d["face"], sq)
 		elif sq["order"] == "attack":
 			var tg = sim.squad_by_id(int(sq["target"]))
 			if tg != null and sim.active(tg):
 				_dash(iso(sq["center"]), iso(tg["center"]), Color(0.9, 0.3, 0.2, 0.8))
+	# тягнемо праву кнопку: крапки бійців там, де стануть
+	if _drag_from != Vector2.INF and _drag_from.distance_to(_drag_to) >= DRAG_MIN and not selected.is_empty():
+		for p in plan_line(world(_drag_from), world(_drag_to)):
+			var sq = sim.squad_by_id(p["id"])
+			_draw_dots(formation_dots(sq, p["center"], p["face"], p["cols"]), Color(1, 0.97, 0.75, 0.95), p["center"], p["face"], sq)
 	for mk in _marks:
 		var r: float = 6.0 + float(mk["t"]) * 18.0
 		var pts := PackedVector2Array()
@@ -90,8 +102,6 @@ func _draw_orders() -> void:
 			var a := TAU * i / 24.0
 			pts.append(iso(Vector2(mk["pos"]) + Vector2(cos(a), sin(a)) * r))
 		draw_polyline(pts, Color(mk["col"], 1.0 - float(mk["t"]) / 0.8), 2.0, true)
-	if _drag_from != Vector2.INF and _drag_from.distance_to(_drag_to) >= DRAG_MIN and not selected.is_empty():
-		draw_line(_drag_from, _drag_to, Color(1, 0.95, 0.6, 0.9), 3.0, true)
 	if _box_from != Vector2.INF and _box_from.distance_to(_box_to) >= DRAG_MIN:
 		var br := Rect2(_box_from, Vector2.ZERO).expand(_box_to)
 		draw_rect(br, Color(1, 0.95, 0.6, 0.12))
@@ -178,6 +188,21 @@ func _draw_footprint(sq: Dictionary, col: Color) -> void:
 	var f := iso(sq["center"] + Vector2(sq["face"]) * (sim.half_d(sq) + 6.0))
 	var b := iso(sq["center"] + Vector2(sq["face"]) * (sim.half_d(sq) + 1.0))
 	draw_line(b, f, col, 2.0, true)
+
+
+## Крапки бійців на місці, куди ватага стане, і стрілка — куди дивитиметься (як у Total War).
+func _draw_dots(pts: PackedVector2Array, col: Color, center: Vector2, face: Vector2, sq: Dictionary) -> void:
+	for p in pts:
+		var s := iso(p)
+		draw_circle(s, 2.6, Color(0, 0, 0, 0.35 * col.a))
+		draw_circle(s, 1.8, col)
+	var f := face.normalized()
+	var hd: float = sim.half_d(sq)
+	var front: Vector2 = center + f * (hd + 6.0)
+	var tip: Vector2 = center + f * (hd + 13.0)
+	draw_line(iso(front), iso(tip), col, 2.0, true)
+	draw_line(iso(tip), iso(tip - f * 4.0 + f.rotated(PI / 2) * 3.0), col, 2.0, true)
+	draw_line(iso(tip), iso(tip - f * 4.0 - f.rotated(PI / 2) * 3.0), col, 2.0, true)
 
 
 ## Де ватага стане (контур у кінці маршу).

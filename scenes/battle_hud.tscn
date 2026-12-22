@@ -163,7 +163,7 @@ kind = "charge"
 [node name="pause" type="Button" parent="Orders"]
 custom_minimum_size = Vector2(40, 40)
 layout_mode = 2
-tooltip_text = "Пауза (пробіл)"
+tooltip_text = "Пауза (P). Затисни пробіл — побачиш накази всіх ватаг"
 focus_mode = 0
 flat = true
 script = ExtResource("1")
