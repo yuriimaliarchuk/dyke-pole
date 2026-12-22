@@ -36,8 +36,8 @@ const CAV_KINDS := ["rider", "nogai"]
 static var UTYPES := {
 	"kozaky": {"name": "Козаки", "short": "КОЗ", "desc": "Рушниця й шабля: 3 заряди, міцні в рукопашній.",
 		"range": 115, "acc": 0.14, "ammo": 3, "reload": 1.0, "atk": 1.0, "def": 1.0, "speed": 14.0},
-	"strilci": {"name": "Стрільці", "short": "СТР", "desc": "Довгі рушниці: 5 зарядів, влучніші й далі, але слабші в шаблях.",
-		"range": 135, "acc": 0.19, "ammo": 5, "reload": 1.0, "atk": 0.8, "def": 0.9, "speed": 14.0},
+	"strilci": {"name": "Стрільці", "short": "СТР", "desc": "Довгі рушниці: 5 зарядів, влучніші й далі, стріляють шеренгами по черзі, але слабші в шаблях.",
+		"range": 135, "acc": 0.19, "ammo": 5, "reload": 1.0, "atk": 0.8, "def": 0.9, "speed": 14.0, "rank_fire": true},
 	"rubaky": {"name": "Рубаки", "short": "РУБ", "desc": "Без рушниць, зате найсильніші в рукопашній і швидші.",
 		"range": 0, "acc": 0.0, "ammo": 0, "reload": 1.0, "atk": 1.3, "def": 1.15, "speed": 16.0},
 	"kinnota": {"name": "Кіннота", "short": "КІН", "desc": "На конях: швидкі, страшний удар з розгону, добивають утікачів. Лише козаки й господар.",
@@ -257,10 +257,18 @@ func enemy_centroid(side: int) -> Vector2:
 	return c / n if n > 0 else Vector2(FIELD / 2.0, FIELD / 2.0)
 
 
+## Хто стріляє зараз. Звичайні — лише перша шеренга, кожен за своєю готовністю.
+## Ватаги з rank_fire (стрільба шеренгами) — та шеренга, чия черга.
 func _shooters(sq: Dictionary) -> Array:
-	# стріляють два передні ряди
 	var lm := live_men(sq)
-	return lm.slice(0, mini(lm.size(), cols_eff(sq) * 2)).filter(func(m): return int(m["ammo"]) > 0)
+	var ce := cols_eff(sq)
+	var r := int(sq.get("rank_turn", 0)) if sq.get("rank_fire", false) else 0
+	return lm.slice(mini(lm.size(), r * ce), mini(lm.size(), (r + 1) * ce)).filter(func(m): return int(m["ammo"]) > 0)
+
+
+## Усі, в кого ще є заряди (для «Залп!» ватаги, що стріляє шеренгами, і для перевірок).
+func _armed(sq: Dictionary) -> Array:
+	return live_men(sq).filter(func(m): return int(m["ammo"]) > 0)
 
 
 # ---------- Геометрія строю ----------
@@ -318,7 +326,7 @@ func fatigue_label(sq: Dictionary) -> String:
 func has_ranged(sq: Dictionary) -> bool:
 	if sq["gun"]:
 		return int(sq["gun_shots"]) > 0
-	return float(sq["range"]) > 0.0 and not _shooters(sq).is_empty()
+	return float(sq["range"]) > 0.0 and not (_armed(sq) if sq.get("rank_fire", false) else _shooters(sq)).is_empty()
 
 
 func _clamp(p: Vector2) -> Vector2:

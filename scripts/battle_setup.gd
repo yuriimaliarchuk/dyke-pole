@@ -104,6 +104,7 @@ func _enemy_squad(name: String, unit: String, c: Vector2, face: Vector2, cnt: in
 	sq["range"] = ud["range"]
 	sq["acc"] = ud["acc"]
 	sq["reload"] = float(ud.get("reload", 1.0))
+	sq["rank_fire"] = bool(ud.get("rank_fire", false))
 	sq["atk"] = ud["atk"]
 	sq["def"] = ud["def"]
 	sq["morale"] = ud["morale"]
@@ -147,6 +148,8 @@ func apply_type(sq: Dictionary, ut: String) -> void:
 	sq["acc"] = float(u.get("acc", 0.14))
 	sq["reload"] = float(u.get("reload", 1.0))
 	sq["cav"] = bool(u.get("cav", false))
+	sq["rank_fire"] = bool(u.get("rank_fire", false))
+	sq["rank_turn"] = 0
 	sq["sp"] = 7.0 if sq["cav"] else SP
 	var am := int(u.get("ammo", AMMO))
 	var n: int = sq["men"].size()

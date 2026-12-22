@@ -803,6 +803,7 @@ func _dev_tests() -> void:
 	_data_tests()
 	_save_tests()
 	_gear_tests()
+	_rank_fire_tests()
 	var tb = G.dev.dev_battle("zaloha", "")
 	var n_before := G.people.size()
 	tb.run_auto()
@@ -1046,3 +1047,32 @@ func _gear_tests() -> void:
 	var o2 = G.liudy.person_by_id(int(ostap["id"]))
 	_check(G.sporiad.is_unlocked("kuchma") and G.sporiad.gear_of(o2)["weapon"] == "kin" and G.sporiad.gear_of(o2)["hat"] == "kuchma", "спорядження й відкриті речі зберігаються")
 	_check(G.load_balance().is_empty(), "balance.json: назви спорядження відомі грі")
+
+
+## Стрільба: звичайні — лише перша шеренга; стрільці (rank_fire) — шеренгами по черзі, вогонь густіший.
+func _rank_fire_tests() -> void:
+	var BS = load("res://scripts/battle.gd")
+	var res := {}
+	for ut in ["kozaky", "strilci"]:
+		seed(5)
+		var b = BS.new()
+		b.setup([{"kind": "kozak", "traits": [], "id": 0, "name": "А"}], "zaloha", "", false, 1,
+			{"weather": "clear", "unlocks": {"strilci": true}, "gear": {0: {"utype": ut, "mods": {}, "wmods": {}, "cloth": ""}}})
+		var us: Dictionary = b.our_squads()[0]
+		var en: Dictionary = b.enemy_squads()[0]
+		en["center"] = Vector2(us["center"]) + Vector2(0, -100); b._place(en)
+		var ce: int = b.cols_eff(us)
+		var front: Array = b.live_men(us).slice(0, ce)
+		var shots := 0
+		for i in 200:
+			var c0: int = b.shot_count
+			b._shoot(us, 0.05)
+			shots += b.shot_count - c0
+			b.t += 0.05; b._land_pending()
+		var fired_back := false
+		for m in b.live_men(us).slice(ce):
+			if int(m["ammo"]) < int(b.UTYPES[ut]["ammo"]):
+				fired_back = true
+		res[ut] = [shots, fired_back, front.all(func(m): return true)]
+	_check(not res["kozaky"][1], "козаки стріляють лише першою шеренгою")
+	_check(res["strilci"][1] and res["strilci"][0] > res["kozaky"][0] * 2, "стрільці — шеренгами по черзі: %d пострілів за 10 с проти %d" % [res["strilci"][0], res["kozaky"][0]])

@@ -140,10 +140,33 @@ func _shoot(sq: Dictionary, dt: float) -> void:
 	var tg = fire_target(sq)
 	if tg == null:
 		return
+	if sq.get("rank_fire", false):
+		_rank_fire(sq, tg, dt)
+		return
 	for m in _shooters(sq):
 		m["fire_cd"] = float(m["fire_cd"]) - dt
 		if float(m["fire_cd"]) <= 0.0:
 			_fire(sq, m, tg, 1.0)
+
+
+## Стрільба шеренгами: шеренга дає залп разом і заряджає, тим часом стріляє наступна — і так по колу.
+## Перезарядка кожної шеренги — та сама (RELOAD), але вогонь іде безперервно, бо шеренг кілька.
+func _rank_fire(sq: Dictionary, tg: Dictionary, dt: float) -> void:
+	sq["rank_cd"] = float(sq.get("rank_cd", 0.0)) - dt
+	if float(sq["rank_cd"]) > 0.0:
+		return
+	var rk := maxi(1, ranks(sq))
+	var r0 := int(sq.get("rank_turn", 0)) % rk
+	for i in rk:                      # шеренгу без зарядів пропускаємо
+		sq["rank_turn"] = (r0 + i) % rk
+		var men := _shooters(sq)
+		if men.is_empty():
+			continue
+		for m in men:
+			_fire(sq, m, tg, 1.0)
+		break
+	sq["rank_turn"] = (int(sq["rank_turn"]) + 1) % rk
+	sq["rank_cd"] = RELOAD * float(sq.get("reload", 1.0)) / float(rk) * randf_range(0.9, 1.1)
 
 
 ## Постріл гармати: ядро проорює стрій — кілька загиблих, страх у ватазі.

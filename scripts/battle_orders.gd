@@ -109,16 +109,21 @@ func _volley_target(sq: Dictionary) -> Variant:
 func can_volley(id: int) -> bool:
 	var sq = squad_by_id(id)
 	return sq != null and active(sq) and float(sq["volley_cd"]) <= 0.0 and not sq["engaged"] and not done \
-		and not _shooters(sq).is_empty() and _volley_target(sq) != null
+		and not _volley_men(sq).is_empty() and _volley_target(sq) != null
 
 
-## «Залп!»: два передні ряди стріляють разом, влучніше.
+## Хто стріляє на «Залп!»: звичайні — перша шеренга; ватага, що стріляє шеренгами, — уся разом.
+func _volley_men(sq: Dictionary) -> Array:
+	return _armed(sq) if sq.get("rank_fire", false) else _shooters(sq)
+
+
+## «Залп!»: перша шеренга (а ватага, що стріляє шеренгами, — уся) стріляє разом, влучніше.
 func volley(id: int) -> void:
 	if not can_volley(id):
 		return
 	var sq = squad_by_id(id)
 	var tg = _volley_target(sq)
-	for m in _shooters(sq):
+	for m in _volley_men(sq):
 		_fire(sq, m, tg, 1.5)
 	sq["volley_cd"] = VOLLEY_CD
 	log.append("Залп! (%s)" % sq["name"])
