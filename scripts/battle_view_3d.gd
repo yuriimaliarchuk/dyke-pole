@@ -585,6 +585,8 @@ func _sync_riders(list: Array) -> void:
 
 
 func _cloth(sq: Dictionary) -> Color:
+	if sq.has("cloth"):
+		return Color(sq["cloth"])   # колір жупана зі спорядження отамана
 	match sq["kind"]:
 		"janissary": return Color("#3a5fa8")
 		"naimyt": return Color("#e9e0c8")

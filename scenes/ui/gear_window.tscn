@@ -1,0 +1,211 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Shader" path="res://ui/shaders/tint.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://assets/gear/doll_body.png" id="2"]
+[ext_resource type="Texture2D" path="res://assets/gear/hat_shapka.png" id="3"]
+[ext_resource type="Texture2D" path="res://assets/gear/weapon_kozacka.png" id="4"]
+
+[sub_resource type="ShaderMaterial" id="body_mat"]
+resource_local_to_scene = true
+shader = ExtResource("1")
+shader_parameter/tint = Color(0.247, 0.369, 0.541, 1)
+
+[node name="GearWindow" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Dim" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.05, 0.03, 0.01, 0.7)
+
+[node name="Panel" type="PanelContainer" parent="."]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -560.0
+offset_top = -320.0
+offset_right = 560.0
+offset_bottom = 320.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_type_variation = &"GearPanel"
+
+[node name="Rows" type="VBoxContainer" parent="Panel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Head" type="HBoxContainer" parent="Panel/Rows"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Panel/Rows/Head"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Title"
+text = "Спорядження: Остап"
+
+[node name="Close" type="Button" parent="Panel/Rows/Head"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(56, 52)
+layout_mode = 2
+size_flags_vertical = 0
+focus_mode = 0
+theme_type_variation = &"DialogClose"
+text = "×"
+
+[node name="Body" type="HBoxContainer" parent="Panel/Rows"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 24
+
+[node name="Left" type="VBoxContainer" parent="Panel/Rows/Body"]
+custom_minimum_size = Vector2(300, 0)
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="DollFrame" type="PanelContainer" parent="Panel/Rows/Body/Left"]
+layout_mode = 2
+size_flags_horizontal = 4
+theme_type_variation = &"PortraitFrame"
+
+[node name="Doll" type="Control" parent="Panel/Rows/Body/Left/DollFrame"]
+custom_minimum_size = Vector2(200, 300)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="Body" type="TextureRect" parent="Panel/Rows/Body/Left/DollFrame/Doll"]
+unique_name_in_owner = true
+material = SubResource("body_mat")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = ExtResource("2")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Weapon" type="TextureRect" parent="Panel/Rows/Body/Left/DollFrame/Doll"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = ExtResource("4")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Hat" type="TextureRect" parent="Panel/Rows/Body/Left/DollFrame/Doll"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = ExtResource("3")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Stats" type="RichTextLabel" parent="Panel/Rows/Body/Left"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(300, 0)
+layout_mode = 2
+theme_override_font_sizes/normal_font_size = 17
+theme_override_font_sizes/bold_font_size = 18
+bbcode_enabled = true
+text = "Тип у бою: козаки"
+fit_content = true
+
+[node name="Right" type="VBoxContainer" parent="Panel/Rows/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="Scroll" type="ScrollContainer" parent="Panel/Rows/Body/Right"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="Lists" type="VBoxContainer" parent="Panel/Rows/Body/Right/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="WeaponTitle" type="Label" parent="Panel/Rows/Body/Right/Scroll/Lists"]
+layout_mode = 2
+theme_type_variation = &"SectionTitle"
+text = "Зброя — вона ж тип ватаги в бою"
+
+[node name="WeaponGrid" type="GridContainer" parent="Panel/Rows/Body/Right/Scroll/Lists"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 10
+columns = 4
+
+[node name="HatTitle" type="Label" parent="Panel/Rows/Body/Right/Scroll/Lists"]
+layout_mode = 2
+theme_type_variation = &"SectionTitle"
+text = "Шапка"
+
+[node name="HatGrid" type="GridContainer" parent="Panel/Rows/Body/Right/Scroll/Lists"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 10
+columns = 4
+
+[node name="ZhupanTitle" type="Label" parent="Panel/Rows/Body/Right/Scroll/Lists"]
+layout_mode = 2
+theme_type_variation = &"SectionTitle"
+text = "Жупан"
+
+[node name="ZhupanGrid" type="GridContainer" parent="Panel/Rows/Body/Right/Scroll/Lists"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 10
+columns = 4
+
+[node name="Detail" type="PanelContainer" parent="Panel/Rows/Body/Right"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"PersonCard"
+
+[node name="V" type="VBoxContainer" parent="Panel/Rows/Body/Right/Detail"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="DetailText" type="RichTextLabel" parent="Panel/Rows/Body/Right/Detail/V"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/normal_font_size = 18
+theme_override_font_sizes/bold_font_size = 19
+bbcode_enabled = true
+text = "Обери річ, щоб побачити, що вона дає."
+fit_content = true
+
+[node name="DetailButtons" type="HBoxContainer" parent="Panel/Rows/Body/Right/Detail/V"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 10

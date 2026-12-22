@@ -65,6 +65,7 @@ func refresh_market() -> void:
 		c.append(G.liudy.make_person("naimyt"))
 	market["candidates"] = c
 	market["refresh_at"] = G.clock + MARKET_REFRESH_H * 3600.0
+	G.sporiad.refresh_offers()
 
 
 func reroll_market() -> void:

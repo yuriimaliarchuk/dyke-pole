@@ -158,6 +158,22 @@ func _map_yarmarok() -> void:
 	mbox.add_child(_live(_button("Купити 10 припасів · %d тал." % (G.yarmarok.buy_price("pryp") * 10), func(): G.yarmarok.buy("pryp", 10)), Callable(),
 		func(): return G.talers < G.yarmarok.buy_price("pryp") or G.res["pryp"] >= G.khutir.storage()))
 	_hire_block(mbox, 1)
+	_gear_offers(mbox)
+
+
+## Крам на ярмарку: речі спорядження (оновлюються разом з охочими до найму).
+func _gear_offers(box: VBoxContainer) -> void:
+	if G.sporiad.offers.is_empty():
+		return
+	box.add_child(_label("Крам: спорядження для отаманів", 21, C_GOLD))
+	for id in G.sporiad.offers:
+		var it: Dictionary = G.sporiad.item(id)
+		var gid: String = id
+		var price: int = G.sporiad.market_price(id)
+		var mods: Dictionary = it.get("mods", {})
+		box.add_child(_rich("[b]%s[/b] (%s) — %s%s" % [it["name"], String(G.sporiad.SLOT_NAMES[G.sporiad.slot_of(id)]).to_lower(),
+			it.get("desc", ""), ("\n[color=%s]%s[/color]" % [_hex(C_GOOD), G.sporiad.mods_text(mods)]) if not mods.is_empty() else ""], 19))
+		box.add_child(_live(_button("Купити · %d тал." % price, func(): G.sporiad.buy_market(gid)), Callable(), func(): return G.talers < price))
 
 
 ## Охочі до роботи: на ярмарку стовпчиком, у «Людях» — по кілька в ряд.

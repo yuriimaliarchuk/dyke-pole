@@ -46,8 +46,19 @@ func setup(party: Array, enemy_kind: String, tac: String, has_osavul: bool, enem
 		if "spivak" in tr:
 			sq["spivak"] = true
 			sq["morale"] = float(sq["morale"]) + 10.0
+		# спорядження отамана (scripts/systems/sporiad.gd): тип зі зброї, шапка й жупан міняють силу
+		var gear: Dictionary = opts.get("gear", {}).get(sq["pid"], {})
+		var mods: Dictionary = gear.get("mods", {})
+		sq["atk"] = float(sq["atk"]) * float(mods.get("atk", 1.0))
+		sq["def"] = float(sq["def"]) + float(mods.get("def", 0.0))
+		sq["morale"] = float(sq["morale"]) + float(mods.get("morale", 0.0))
+		sq["gmods"] = mods
+		sq["wmods"] = gear.get("wmods", {})
+		sq["wtype"] = gear.get("utype", "kozaky")
+		if String(gear.get("cloth", "")) != "":
+			sq["cloth"] = gear["cloth"]
 		sq["base"] = {"atk": sq["atk"], "def": sq["def"]}
-		apply_type(sq, "kozaky")
+		apply_type(sq, sq["wtype"] if type_ok(sq, sq["wtype"]) else "kozaky")
 		our_men += size
 	if unlocks.get("harmata", false):
 		var g := _squad(0, "Гармата", "harmata", base - OUR_FACE * 45.0, our_face, CANNON_CREW)
@@ -156,6 +167,14 @@ func apply_type(sq: Dictionary, ut: String) -> void:
 			sq["cav"] = true
 			sq["sp"] = 7.0
 			sq["cols"] = maxi(4, int(ceil(n / 2.0)))
+	# зміни від спорядження поверх типу: швидкість і влучність шапки/жупана; сила трофейної зброї — лише з її типом
+	var gm: Dictionary = sq.get("gmods", {})
+	sq["speed"] = maxf(4.0, float(sq["speed"]) + float(gm.get("speed", 0.0)))
+	sq["acc"] = float(sq["acc"]) * float(gm.get("acc", 1.0))
+	if ut == sq.get("wtype", "") and not sq.get("wmods", {}).is_empty():
+		var wm: Dictionary = sq["wmods"]
+		sq["atk"] = float(sq["atk"]) * float(wm.get("atk", 1.0))
+		sq["acc"] = float(sq["acc"]) * float(wm.get("acc", 1.0))
 	for m in sq["men"]:
 		m["ammo"] = am
 	_place(sq)

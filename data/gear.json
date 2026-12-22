@@ -1,0 +1,134 @@
+{
+	"_як_це_працює": [
+		"Спорядження отаманів: зброя, шапка, жупан. Його бачить і застосовує бій.",
+		"weapon.utype — тип ватаги в бою (kozaky, strilci, rubaky, kinnota): зброя і є типом.",
+		"mods — зміни сили: atk (множник рукопашної), def (+захист), morale (+дух), speed (+швидкість), acc (множник влучності),",
+		"  hide (множник влучності ворога по нас), fear (множник духу, який ворог втрачає від наших ударів), fatigue (множник утоми).",
+		"get — як дістати: default (є з початку), craft {building, level, cost}, market (талери), cherv (червінці), trophy [вороги].",
+		"kinds — хто може взяти (якщо нема — усі). Колір жупана — color, ним фарбується одяг у бою й на портреті.",
+		"Червінцеве — лише вигляд, без переваги в силі."
+	],
+	"weapon": {
+		"kozacka": {
+			"name": "Рушниця й шабля",
+			"utype": "kozaky",
+			"desc": "Звичний козацький набір: і стріляє, і рубається.",
+			"get": {"default": true}
+		},
+		"shablia": {
+			"name": "Шабля й пістоль",
+			"utype": "rubaky",
+			"desc": "Без рушниць — одразу врукопаш, сильніші в сутичці.",
+			"get": {"default": true}
+		},
+		"mushket": {
+			"name": "Довга рушниця",
+			"utype": "strilci",
+			"desc": "Далі й влучніше б'є, але слабша в рукопашній.",
+			"get": {
+				"craft": {"building": "kuznia", "level": 2, "cost": {"talers": 40, "wood": 20}},
+				"market": 120
+			}
+		},
+		"kin": {
+			"name": "Кінь і спис",
+			"utype": "kinnota",
+			"kinds": ["hero", "kozak"],
+			"desc": "Кіннота: швидка, страшна в ударі з розгону.",
+			"get": {
+				"craft": {"building": "varta", "level": 2, "cost": {"talers": 60, "grain": 30}},
+				"market": 160
+			}
+		},
+		"yatagan": {
+			"name": "Трофейний ятаган",
+			"utype": "rubaky",
+			"mods": {"atk": 1.12},
+			"desc": "Яничарська зброя: рубаки з ним б'ють ще дужче.",
+			"get": {"trophy": ["zaloha"]}
+		}
+	},
+	"hat": {
+		"shapka": {"name": "Смушева шапка", "desc": "Звичайна шапка зі шликом.", "get": {"default": true}},
+		"kuchma": {
+			"name": "Кучма",
+			"mods": {"morale": 8},
+			"desc": "Висока хутряна шапка: ватага тримається довше.",
+			"get": {
+				"craft": {"building": "koshara", "level": 1, "cost": {"wool": 15, "talers": 20}},
+				"market": 70
+			}
+		},
+		"misiurka": {
+			"name": "Мисюрка",
+			"mods": {"def": 0.3, "speed": -1.5},
+			"desc": "Залізна шапка з кольчугою: захищає, але важка.",
+			"get": {
+				"craft": {"building": "kuznia", "level": 2, "cost": {"talers": 45, "wood": 10}},
+				"market": 140
+			}
+		},
+		"pero": {
+			"name": "Шапка з пером",
+			"mods": {"morale": 4},
+			"desc": "Ярмаркова обнова: козаки ходять гоголем.",
+			"get": {"market": 60}
+		},
+		"bork": {
+			"name": "Трофейний борк",
+			"mods": {"morale": 5, "fear": 1.08},
+			"desc": "Ковпак яничара: ворог бачить, кого ви вже били.",
+			"get": {"trophy": ["zaloha"]}
+		},
+		"zolotyi_shlyk": {"name": "Золотий шлик", "desc": "Лише для краси.", "get": {"cherv": 15}}
+	},
+	"zhupan": {
+		"synii": {
+			"name": "Синій",
+			"color": "#3f5e8a",
+			"desc": "Звичайне синє сукно.",
+			"get": {"default": true}
+		},
+		"siryi": {
+			"name": "Сірий",
+			"color": "#7d776b",
+			"mods": {"fatigue": 0.9},
+			"desc": "Легке грубе сукно: менше втомлюються.",
+			"get": {"craft": {"building": "koshara", "level": 1, "cost": {"wool": 6}}}
+		},
+		"chervonyi": {
+			"name": "Червоний",
+			"color": "#a83226",
+			"mods": {"fear": 1.12},
+			"desc": "Червоні жупани лякають ворога в сутичці.",
+			"get": {
+				"craft": {"building": "koshara", "level": 1, "cost": {"wool": 10, "talers": 25}},
+				"market": 80
+			}
+		},
+		"zelenyi": {
+			"name": "Темно-зелений",
+			"color": "#3d5a3a",
+			"mods": {"hide": 0.9},
+			"desc": "Ватагу важче вцілити, особливо здалеку.",
+			"get": {
+				"craft": {"building": "koshara", "level": 2, "cost": {"wool": 10, "talers": 30}},
+				"market": 90
+			}
+		},
+		"zhovtyi": {
+			"name": "Жовтий",
+			"color": "#c99a2e",
+			"mods": {"morale": 3},
+			"desc": "Яскраве ярмаркове сукно.",
+			"get": {"market": 50}
+		},
+		"karmazyn": {
+			"name": "Кармазиновий",
+			"color": "#7e1430",
+			"desc": "Дороге сукно старшини — лише для краси.",
+			"get": {"cherv": 20}
+		},
+		"chornyi": {"name": "Чорний", "color": "#26221e", "desc": "Лише для краси.", "get": {"cherv": 12}}
+	}
+}

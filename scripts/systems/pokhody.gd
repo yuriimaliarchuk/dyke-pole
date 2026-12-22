@@ -257,11 +257,9 @@ func tactic_reason(_eid: int, _tac: String) -> String:
 ## Створює бій для походу. Порох за «вогонь» береться одразу.
 ## Що з хутора доступне в бою: стрільці (кузня 2), кіннота (варта 2), гармата (кузня 3 і порох).
 func battle_unlocks() -> Dictionary:
-	return {
-		"strilci": G.khutir.max_level("kuznia") >= 2,
-		"kinnota": G.khutir.max_level("varta") >= 2,
-		"harmata": G.khutir.max_level("kuznia") >= 3 and float(G.res["powder"]) >= CANNON_POWDER,
-	}
+	var out := G.sporiad.battle_unlocks()   # стрільці й кіннота — якщо є така зброя
+	out["harmata"] = G.khutir.max_level("kuznia") >= 3 and float(G.res["powder"]) >= CANNON_POWDER
+	return out
 
 
 func new_battle(eid: int, tac: String, deploy := true) -> Variant:
@@ -272,8 +270,9 @@ func new_battle(eid: int, tac: String, deploy := true) -> Variant:
 	if un["harmata"]:
 		G.res["powder"] = float(G.res["powder"]) - CANNON_POWDER     # заряди для гармати
 	var b = BattleSim.new()
-	b.setup(battle_party(eid), e.get("enemy", "zaloha"), tac, G.rada.war_death_mult() < 1.0, -1,
-		{"weather": "auto", "unlocks": un, "deploy": deploy})
+	var party := battle_party(eid)
+	b.setup(party, e.get("enemy", "zaloha"), tac, G.rada.war_death_mult() < 1.0, -1,
+		{"weather": "auto", "unlocks": un, "deploy": deploy, "gear": G.sporiad.battle_gear(party)})
 	return b
 
 
@@ -314,6 +313,9 @@ func finish_battle(eid: int, b) -> String:
 		e["mult"] = float(e["mult"]) * WIN_MULT
 		G.vplyv += WIN_VPLYV
 		lines.append("Перемога над ворогом: %s. Здобич буде більша, вплив +%d." % [en_name.to_lower(), WIN_VPLYV])
+		var tr := G.sporiad.roll_trophy(b.enemy)
+		if tr != "":
+			lines.append("[color=#8a5a10]Трофей: %s! Тепер його можна вдягнути у вікні спорядження.[/color]" % G.sporiad.item(tr)["name"].to_lower())
 	elif b.retreated:
 		e["mult"] = float(e["mult"]) * RETREAT_MULT
 		lines.append("Відступили від ворога (%s). Здобичі буде мало." % en_name.to_lower())

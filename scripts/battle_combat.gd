@@ -74,7 +74,7 @@ func _melee(att: Dictionary, vict: Dictionary, dt: float) -> void:
 		mult *= 0.8                                            # кіннота в тисняві слабша, ніж з розгону
 	mult *= height_bonus(att["center"], vict["center"])     # згори вниз б'ють сильніше
 	mult *= fat_mult(att)
-	att["fatigue"] = minf(100.0, float(att["fatigue"]) + dt * 0.9)
+	att["fatigue"] = minf(100.0, float(att["fatigue"]) + dt * 0.9 * float(att.get("gmods", {}).get("fatigue", 1.0)))
 	var df := float(vict["def"]) * (1.3 if vict["hold_bonus"] else 1.0)
 	if in_forest(vict["center"]):
 		df *= 1.2
@@ -85,7 +85,7 @@ func _melee(att: Dictionary, vict: Dictionary, dt: float) -> void:
 	melee_hits += 1
 	while float(vict["kill_acc"]) >= 1.0 and active(vict):
 		vict["kill_acc"] = float(vict["kill_acc"]) - 1.0
-		_kill(vict, att["center"], 1.0 + (mult - 1.0) * 0.5)
+		_kill(vict, att["center"], (1.0 + (mult - 1.0) * 0.5) * float(att.get("gmods", {}).get("fear", 1.0)))
 
 
 ## Убити одного бійця з переднього краю, найближчого до точки from.
@@ -192,6 +192,7 @@ func _fire(sq: Dictionary, m: Dictionary, tg: Dictionary, mult: float) -> void:
 		acc *= 0.5         # дерева приймають кулі
 	if weather == "rain":
 		acc *= 0.7
+	acc *= float(tg.get("gmods", {}).get("hide", 1.0))   # темний жупан: важче вцілити
 	if randf() < acc:
 		_kill(tg, m["pos"], 1.2)
 

@@ -802,6 +802,7 @@ func _dev_tests() -> void:
 	_battle_tests2()
 	_data_tests()
 	_save_tests()
+	_gear_tests()
 	var tb = G.dev.dev_battle("zaloha", "")
 	var n_before := G.people.size()
 	tb.run_auto()
@@ -967,3 +968,67 @@ func _write_save(d: Dictionary) -> void:
 	var w := FileAccess.open(G.SAVE_PATH, FileAccess.WRITE)
 	w.store_string(JSON.stringify(d))
 	w.close()
+
+
+## Спорядження отаманів: що є з початку, як дістати, як діє в бою, що зберігається.
+func _gear_tests() -> void:
+	G.reset_save(); G.popups.clear()
+	var S = G.sporiad
+	var hero: Dictionary = G.people[0]
+	var ostap: Dictionary = G.people[1]
+	var petro: Dictionary = G.people[2]
+	_check(S.is_unlocked("kozacka") and S.is_unlocked("shablia") and S.is_unlocked("synii") and not S.is_unlocked("mushket"), "з початку: рушниця й шабля, шабля й пістоль, синій жупан")
+	_check(not S.equip(ostap, "mushket") and S.gear_of(ostap)["weapon"] == "kozacka", "чого нема — не вдягнеш")
+	_check(S.craft_reason("mushket").begins_with("Треба"), "довгу рушницю кує лише кузня 2-го рівня: " + S.craft_reason("mushket"))
+	# кошара є? шиємо кучму з вовни
+	var ksh = G.khutir.first_of("koshara")
+	if ksh == "":
+		G.khutir._new_building("koshara", [3, 3], 1)
+	G.res["wool"] = 100.0; G.talers = 500
+	var t0: int = G.talers
+	_check(S.craft("kuchma") and S.is_unlocked("kuchma") and G.talers == t0 - 20 and is_equal_approx(float(G.res["wool"]), 85.0), "кучму пошито з вовни за 20 талерів")
+	_check(not S.craft("kuchma"), "вдруге не шиють — уже є")
+	# червінці — лише вигляд
+	G.chervintsi = 50
+	_check(S.buy_cherv("karmazyn") and G.chervintsi == 30 and S.item("karmazyn").get("mods", {}).is_empty(), "кармазин за червінці, без переваги в силі")
+	# ярмарок
+	S.offers = ["misiurka"]
+	var price: int = S.market_price("misiurka")
+	t0 = G.talers
+	_check(S.buy_market("misiurka") and G.talers == t0 - price and not "misiurka" in S.offers, "мисюрку куплено на ярмарку за %d тал." % price)
+	G.yarmarok.refresh_market()
+	_check(S.offers.size() <= S.MARKET_GEAR_N and S.offers.all(func(id): return not S.is_unlocked(id)), "на ярмарку — лише те, чого ще нема")
+	# трофей
+	var ch: float = S.TROPHY_CHANCE
+	S.TROPHY_CHANCE = 1.0
+	var tr: String = S.roll_trophy("zaloha")
+	_check(tr in ["yatagan", "bork"] and S.is_unlocked(tr), "трофей після перемоги над залогою: " + tr)
+	_check(S.roll_trophy("rozizd") == "", "у роз'їзду нема чого взяти")
+	S.TROPHY_CHANCE = ch
+	# кінь — лише козакам
+	S.unlocked["kin"] = true
+	_check(not S.equip(petro, "kin") and S.equip(ostap, "kin"), "коня й списа дають козакові, а не наймитові")
+	S.unlocked["chervonyi"] = true
+	S.equip(ostap, "kuchma")
+	S.equip(ostap, "chervonyi")
+	S.equip(hero, "misiurka")
+	# бій бере спорядження
+	var BS2 = load("res://scripts/battle.gd")
+	var party: Array = [hero, ostap, petro]
+	var bt = BS2.new()
+	bt.setup(party, "zaloha", "", false, -1, {"weather": "clear", "unlocks": G.pokhody.battle_unlocks(), "gear": S.battle_gear(party)})
+	var by := {}
+	for sq in bt.our_squads():
+		by[sq["pid"]] = sq
+	var so: Dictionary = by[int(ostap["id"])]
+	var sh: Dictionary = by[int(hero["id"])]
+	var sp: Dictionary = by[int(petro["id"])]
+	_check(so["utype"] == "kinnota" and so["cav"], "Остап із конем і списом — кіннота")
+	_check(so.get("cloth", "") == "#a83226" and float(so["morale"]) >= 70.0 + 8.0 - 0.01, "червоний жупан фарбує ватагу, кучма додає духу")
+	_check(float(sh["speed"]) < float(sp["speed"]) and float(sh["def"]) > 1.3 + 0.29, "мисюрка: захист вищий, ходять повільніше")
+	# сейв
+	G.save_game()
+	G.load_game()
+	var o2 = G.liudy.person_by_id(int(ostap["id"]))
+	_check(G.sporiad.is_unlocked("kuchma") and G.sporiad.gear_of(o2)["weapon"] == "kin" and G.sporiad.gear_of(o2)["hat"] == "kuchma", "спорядження й відкриті речі зберігаються")
+	_check(G.load_balance().is_empty(), "balance.json: назви спорядження відомі грі")

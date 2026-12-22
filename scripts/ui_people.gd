@@ -1,4 +1,4 @@
-extends "res://scripts/ui_khutir.gd"
+extends "res://scripts/ui_gear.gd"
 ## Вкладка «Люди»: жителі, пари, весілля.
 
 # ================= Люди =================
@@ -99,6 +99,9 @@ func _people_sheet() -> void:
 			btns.append(_button("Зняти з роботи", func(): G.liudy.assign(pid, "")))
 		if G.liudy.is_single(p) and not p["away"]:
 			btns.append(_button("Весілля…", func(): _open_wedding(pid)))
+		if G.sporiad.can_lead(p):
+			var pp: Dictionary = p
+			btns.append(_button("Спорядження", func(): _open_gear(pp)))
 		for bt in btns:
 			card.get_node("%Buttons").add_child(bt)
 		_unwrap_width(v)

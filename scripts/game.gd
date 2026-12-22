@@ -20,6 +20,7 @@ func _ready() -> void:
 	MOODS = _load_json("res://data/moods.json")
 	DEEDS = _load_json("res://data/deeds.json")
 	kukhnia.RECIPES = _load_json("res://data/recipes.json")
+	sporiad.GEAR = _load_json("res://data/gear.json")
 	load_balance()
 	BattleSim.load_data(_load_json("res://data/battle.json"))
 	var t: Dictionary = _load_json("res://data/terrain.json")

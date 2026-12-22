@@ -26,6 +26,7 @@ var kukhnia := preload("res://scripts/systems/kukhnia.gd").new()
 var pokhody := preload("res://scripts/systems/pokhody.gd").new()
 var podii := preload("res://scripts/systems/podii.gd").new()
 var chas := preload("res://scripts/systems/chas.gd").new()
+var sporiad := preload("res://scripts/systems/sporiad.gd").new()
 var dev := preload("res://scripts/systems/dev.gd").new()
 
 # --- Баланс, спільний для кількох систем (перекривається data/balance.json) ---
@@ -104,7 +105,7 @@ func load_balance(path := "res://data/balance.json") -> Array:
 ## Нова система: додай сюди і дай їй reset() / save_state() / load_state().
 func systems() -> Dictionary:
 	return {"khutir": khutir, "kukhnia": kukhnia, "chas": chas, "rada": rada, "liudy": liudy, "pokhody": pokhody,
-		"podii": podii, "yarmarok": yarmarok, "sezony": sezony, "lykho": lykho}
+		"podii": podii, "yarmarok": yarmarok, "sezony": sezony, "lykho": lykho, "sporiad": sporiad}
 
 
 # ================= Спільні запити (їх кличуть кілька систем) =================

@@ -135,7 +135,7 @@ func _move_squad(sq: Dictionary, dt: float) -> void:
 			* fat_mult(sq) * terrain_speed(sq["center"]) * (0.9 if weather == "rain" else 1.0) * dt)
 		sq["center"] += dv / l * stepv
 		sq["moved"] = minf(3.0, float(sq["moved"]) + dt * 1.5)
-		sq["fatigue"] = minf(100.0, float(sq["fatigue"]) + dt * ((1.8 if sq["cav"] else 2.2) if running else 0.35))
+		sq["fatigue"] = minf(100.0, float(sq["fatigue"]) + dt * ((1.8 if sq["cav"] else 2.2) if running else 0.35) * float(sq.get("gmods", {}).get("fatigue", 1.0)))
 	else:
 		if sq["order"] == "move":
 			sq["order"] = "idle"

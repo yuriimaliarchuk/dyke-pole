@@ -118,7 +118,9 @@ func dev_party() -> Array:
 func dev_battle(enemy: String, tac: String) -> Variant:
 	var b = BattleSim.new()
 	if dev_setup["units"].is_empty():
-		b.setup(dev_battle_party(), enemy, tac, G.rada.war_death_mult() < 1.0)
+		var party := dev_battle_party()
+		b.setup(party, enemy, tac, G.rada.war_death_mult() < 1.0, -1,
+			{"deploy": true, "unlocks": G.pokhody.battle_unlocks(), "gear": G.sporiad.battle_gear(party)})
 	else:
 		b.setup(dev_party(), String(dev_setup.get("enemy", enemy)), tac, bool(dev_setup["osavul"]), int(dev_setup["enemy_n"]),
 			{"weather": dev_setup.get("weather", "auto"), "deploy": true,
