@@ -114,11 +114,22 @@ func _draw_top(fs: float) -> void:
 	for sq in sim.squads:
 		if sim.active(sq):
 			_draw_banner(sq, fs)
-	for s in sim.shots:
-		draw_line(iso(s["a"]) + Vector2(3, -7) * fs, iso(s["b"]) + Vector2(0, -6) * fs, Color(1.0, 0.85, 0.4, 0.8), 1.0)
 	for p in _puffs:
-		var a := 1.0 - float(p["t"]) / 1.6
-		draw_circle(iso(p["pos"]) + Vector2(4, -8 - p["t"] * 8.0) * fs, (2.0 + p["t"] * 5.0) * fs, Color(0.93, 0.91, 0.87, 0.5 * a))
+		var a := 1.0 - float(p["t"]) / puff_life(p)
+		if p.get("dust", false):
+			draw_circle(iso(p["pos"]) + Vector2(0, -2 - p["t"] * 6.0) * fs, (1.5 + p["t"] * 4.0) * fs, Color(0.62, 0.53, 0.38, 0.5 * a))
+		else:
+			draw_circle(iso(p["pos"]) + Vector2(4, -8 - p["t"] * 6.0) * fs, (2.0 + p["t"] * 4.0) * fs, Color(0.93, 0.91, 0.87, 0.45 * a * a))
+	for s in sim.shots:
+		var k := shot_k(s)
+		var head := shot_at(s, k)
+		var tail := shot_at(s, k - 0.18)
+		var hp: Vector2 = iso(head[0]) - Vector2(0, float(head[1]) * 5.0) * fs
+		var tp: Vector2 = iso(tail[0]) - Vector2(0, float(tail[1]) * 5.0) * fs
+		if s.get("big", false):
+			draw_circle(hp, 2.5 * fs, Color(0.13, 0.12, 0.11))
+		else:
+			draw_line(tp, hp, Color(1.0, 0.92, 0.7, 0.9), 1.5)
 	_draw_weather()
 	if paused and not sim.done:
 		draw_string(get_theme_default_font(), Vector2(size.x / 2.0 - 80, 44), "ПАУЗА", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(0.25, 0.15, 0.05, 0.85))

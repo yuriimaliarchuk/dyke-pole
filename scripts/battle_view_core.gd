@@ -158,14 +158,20 @@ func _process(delta: float) -> void:
 	if fresh > 0:
 		Snd.play("shot")
 		for s in sim.shots.slice(maxi(0, sim.shots.size() - fresh)):
-			_puffs.append({"pos": s["a"], "t": 0.0, "big": s.get("big", false)})
+			_puffs.append({"pos": s["a"], "t": 0.0, "big": s.get("big", false), "drift": Vector2(randf_range(-1, 1), randf_range(-1, 1))})
 	_seen_shots = sim.shot_count
+	# куля чи ядро долетіли: пил із землі там, де впали
+	for s in sim.shots:
+		if not s.has("_landed") and float(s["t"]) <= delta * 1.5:
+			s["_landed"] = true
+			if s.get("big", false) or s.get("miss", false):
+				_puffs.append({"pos": s["b"], "t": 0.0, "big": s.get("big", false), "dust": true, "drift": Vector2.ZERO})
 	if sim.melee_hits > _seen_hits and randf() < 0.15:
 		Snd.play("clash")
 	_seen_hits = sim.melee_hits
 	for p in _puffs:
 		p["t"] += delta
-	_puffs = _puffs.filter(func(p): return p["t"] < (3.0 if p.get("big", false) else 1.6))
+	_puffs = _puffs.filter(func(p): return p["t"] < puff_life(p))
 	if sim.cannon_hits > _seen_cannon:
 		Snd.play("cannon")
 	_seen_cannon = sim.cannon_hits
@@ -468,3 +474,27 @@ func form_line(a: Vector2, b: Vector2) -> void:
 		sim.order_form(id, c, face, cols)
 		pos += share + gap
 	_marks.append({"pos": (a + b) / 2.0, "t": 0.0, "col": Color("#f2e6b0")})
+
+
+## Скільки живе хмарка: дим пострілу тримається довго, як у Empire; пил від кулі — мить.
+func puff_life(p: Dictionary) -> float:
+	if p.get("dust", false):
+		return 1.4 if p.get("big", false) else 0.5
+	return 4.5 if p.get("big", false) else 2.8
+
+
+## Де летить куля чи ядро зараз: точка на полі (2D) і висота над землею.
+## Куля летить майже прямо, ядро — дугою; k — частка шляху (0 — постріл, 1 — влучання).
+func shot_at(s: Dictionary, k: float) -> Array:
+	k = clampf(k, 0.0, 1.0)
+	var p: Vector2 = Vector2(s["a"]).lerp(Vector2(s["b"]), k)
+	var big: bool = s.get("big", false)
+	var dist: float = Vector2(s["a"]).distance_to(Vector2(s["b"]))
+	var arc := (dist * 0.04 if big else dist * 0.004) * 4.0 * k * (1.0 - k)
+	var h := lerpf(1.0 if big else 1.4, 0.4 if big else 1.1, k) + arc
+	return [p, h]
+
+
+func shot_k(s: Dictionary) -> float:
+	var d := maxf(0.001, float(s.get("d", 0.2)))
+	return 1.0 - float(s["t"]) / d

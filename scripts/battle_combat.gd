@@ -156,10 +156,21 @@ func _cannon(sq: Dictionary, tg: Dictionary) -> void:
 	if lm.is_empty():
 		return
 	var hit: Vector2 = lm[randi() % mini(lm.size(), cols_eff(tg) * 2)]["pos"]
-	shots.append({"a": Vector2(sq["center"]) + Vector2(sq["face"]) * 6.0, "b": hit, "t": 0.4, "big": true})
+	var a: Vector2 = Vector2(sq["center"]) + Vector2(sq["face"]) * 6.0
+	var fly := a.distance_to(hit) / BALL_SPEED
 	if weather == "rain" and randf() < 0.5:
+		shots.append({"a": a, "b": hit, "t": fly, "d": fly, "big": true, "miss": true})
 		return
-	if randf() > 0.75 * height_bonus(sq["center"], tg["center"], 0.85, 1.3) * (0.6 if in_forest(tg["center"]) else 1.0):
+	var lands := randf() <= 0.75 * height_bonus(sq["center"], tg["center"], 0.85, 1.3) * (0.6 if in_forest(tg["center"]) else 1.0)
+	shots.append({"a": a, "b": hit, "t": fly, "d": fly, "big": true, "miss": not lands})
+	if lands:
+		pending.append({"at": t + fly, "kind": "ball", "sq": tg["id"], "hit": hit})
+
+
+## Ядро долетіло: проорює стрій — кілька загиблих, страх у ватазі.
+func _ball_lands(tg: Dictionary, hit: Vector2) -> void:
+	var lm := live_men(tg)
+	if lm.is_empty():
 		return
 	var k := randi_range(2, 5)
 	var near := lm.duplicate()
@@ -174,7 +185,7 @@ func _cannon(sq: Dictionary, tg: Dictionary) -> void:
 
 func _fire(sq: Dictionary, m: Dictionary, tg: Dictionary, mult: float) -> void:
 	m["ammo"] = int(m["ammo"]) - 1
-	m["fire_cd"] = RELOAD * randf_range(0.8, 1.25)
+	m["fire_cd"] = RELOAD * float(sq.get("reload", 1.0)) * randf_range(0.8, 1.25)
 	m["flash"] = 0.2
 	shot_count += 1
 	if weather == "rain" and randf() < RAIN_MISFIRE:
@@ -182,8 +193,8 @@ func _fire(sq: Dictionary, m: Dictionary, tg: Dictionary, mult: float) -> void:
 	var lm := live_men(tg)
 	if lm.is_empty():
 		return
-	if randf() < 0.35:
-		shots.append({"a": m["pos"], "b": lm[randi() % mini(lm.size(), cols_eff(tg) * 2)]["pos"], "t": 0.2})
+	var aim: Vector2 = lm[randi() % mini(lm.size(), cols_eff(tg) * 2)]["pos"]
+	var fly: float = Vector2(m["pos"]).distance_to(aim) / BULLET_SPEED
 	tg["shot_at"] = 1.5
 	var acc := float(sq["acc"]) * mult * height_bonus(sq["center"], tg["center"], 0.85, 1.3)
 	if side_hit(tg, sq) != "front":
@@ -193,8 +204,30 @@ func _fire(sq: Dictionary, m: Dictionary, tg: Dictionary, mult: float) -> void:
 	if weather == "rain":
 		acc *= 0.7
 	acc *= float(tg.get("gmods", {}).get("hide", 1.0))   # темний жупан: важче вцілити
-	if randf() < acc:
-		_kill(tg, m["pos"], 1.2)
+	var hits := randf() < acc
+	if randf() < 0.35 or hits:
+		shots.append({"a": m["pos"], "b": aim, "t": fly, "d": fly, "miss": not hits})
+	if hits:
+		pending.append({"at": t + fly, "kind": "bullet", "sq": tg["id"], "from": m["pos"]})   # падає, коли куля долетить
+
+
+## Кулі й ядра, що долетіли.
+func _land_pending() -> void:
+	if pending.is_empty():
+		return
+	var still: Array = []
+	for p in pending:
+		if float(p["at"]) > t:
+			still.append(p)
+			continue
+		var tg = squad_by_id(int(p["sq"]))
+		if tg == null:
+			continue
+		if p["kind"] == "ball":
+			_ball_lands(tg, p["hit"])
+		else:
+			_kill(tg, p["from"], 1.2)
+	pending = still
 
 
 func _morale(sq: Dictionary, dt: float) -> void:

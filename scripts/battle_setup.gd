@@ -103,6 +103,7 @@ func _enemy_squad(name: String, unit: String, c: Vector2, face: Vector2, cnt: in
 	sq["speed"] = ud["speed"]
 	sq["range"] = ud["range"]
 	sq["acc"] = ud["acc"]
+	sq["reload"] = float(ud.get("reload", 1.0))
 	sq["atk"] = ud["atk"]
 	sq["def"] = ud["def"]
 	sq["morale"] = ud["morale"]
@@ -137,36 +138,19 @@ func apply_type(sq: Dictionary, ut: String) -> void:
 	sq["utype"] = ut
 	sq["atk"] = b["atk"]
 	sq["def"] = b["def"]
-	sq["speed"] = 14.0
-	sq["range"] = 115.0
-	sq["acc"] = 0.14
-	sq["cav"] = false
-	sq["sp"] = SP
-	var am := AMMO
+	# сили типу — з data/battle.json (Наші ватаги → UTYPES)
+	var u: Dictionary = UTYPES.get(ut, UTYPES["kozaky"])
+	sq["atk"] = float(b["atk"]) * float(u.get("atk", 1.0))
+	sq["def"] = float(b["def"]) * float(u.get("def", 1.0))
+	sq["speed"] = float(u.get("speed", 14.0))
+	sq["range"] = float(u.get("range", 115.0))
+	sq["acc"] = float(u.get("acc", 0.14))
+	sq["reload"] = float(u.get("reload", 1.0))
+	sq["cav"] = bool(u.get("cav", false))
+	sq["sp"] = 7.0 if sq["cav"] else SP
+	var am := int(u.get("ammo", AMMO))
 	var n: int = sq["men"].size()
-	sq["cols"] = maxi(4, int(ceil(n / 3.0)))
-	match ut:
-		"strilci":
-			am = 5
-			sq["acc"] = 0.19
-			sq["range"] = 135.0
-			sq["atk"] = float(b["atk"]) * 0.8
-			sq["def"] = float(b["def"]) * 0.9
-		"rubaky":
-			am = 0
-			sq["range"] = 0.0
-			sq["atk"] = float(b["atk"]) * 1.3
-			sq["def"] = float(b["def"]) * 1.15
-			sq["speed"] = 16.0
-		"kinnota":
-			am = 0
-			sq["range"] = 0.0
-			sq["atk"] = float(b["atk"]) * 1.1
-			sq["def"] = float(b["def"]) * 0.9
-			sq["speed"] = 30.0
-			sq["cav"] = true
-			sq["sp"] = 7.0
-			sq["cols"] = maxi(4, int(ceil(n / 2.0)))
+	sq["cols"] = maxi(4, int(ceil(n / (2.0 if sq["cav"] else 3.0))))
 	# зміни від спорядження поверх типу: швидкість і влучність шапки/жупана; сила трофейної зброї — лише з її типом
 	var gm: Dictionary = sq.get("gmods", {})
 	sq["speed"] = maxf(4.0, float(sq["speed"]) + float(gm.get("speed", 0.0)))

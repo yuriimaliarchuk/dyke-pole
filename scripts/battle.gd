@@ -21,6 +21,7 @@ func step(dt: float) -> void:
 	for s in shots:
 		s["t"] = float(s["t"]) - dt
 	shots = shots.filter(func(s): return float(s["t"]) > 0.0)
+	_land_pending()
 	_find_contacts()
 	for sq in squads:
 		sq["volley_cd"] = maxf(0.0, float(sq["volley_cd"]) - dt)

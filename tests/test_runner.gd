@@ -869,6 +869,7 @@ func _battle_tests2() -> void:
 			for m in us["men"]: m["ammo"] = 30
 			for sh in 300:
 				br._fire(us, br.live_men(us)[0], them, 1.0)
+				br.t += 1.0; br._land_pending()   # куля долетіла
 				if br.live_men(them).is_empty(): break
 			hits[k] += them["men"].size() - br.live_men(them).size()
 	_check(hits[1] < hits[0], "під дощем влучають менше: %d < %d" % [hits[1], hits[0]])
@@ -880,8 +881,21 @@ func _battle_tests2() -> void:
 	for k in 10:
 		var before: int = bg.live_men(gt).size()
 		bg._cannon(gs, gt)
+		bg.t += 5.0; bg._land_pending()   # ядро долетіло
 		killed += before - bg.live_men(gt).size()
 	_check(killed >= 12 and bg.ammo(gs) == bg.CANNON_SHOTS - 10, "гармата: 10 пострілів — %d убитих" % killed)
+	# куля летить: боєць падає не в мить пострілу, а коли вона долетить
+	var bb = BS2.new(); bb.setup(koz3, "zaloha", "", false, -1, {"weather": "clear"})
+	var bu: Dictionary = bb.our_squads()[0]
+	var be: Dictionary = bb.enemy_squads()[0]
+	be["center"] = Vector2(bu["center"]) + Vector2(0, -110); bb._place(be)
+	bu["acc"] = 1.0
+	var n_before: int = bb.live_men(be).size()
+	bb._fire(bu, bb.live_men(bu)[0], be, 1.0)
+	var flying: bool = bb.live_men(be).size() == n_before and bb.pending.size() == 1 and bb.shots.size() == 1
+	var fly: float = float(bb.shots[0]["d"]) if bb.shots.size() > 0 else 0.0
+	for i in 20: bb.step(0.05)
+	_check(flying and fly > 0.15 and bb.live_men(be).size() < n_before, "куля летить %.2f с і лише тоді влучає" % fly)
 	# кіннота добиває утікачів
 	var bc = BS2.new(); bc.setup([{"kind": "kozak", "traits": [], "id": 0}], "rozizd", "", false, 1)
 	var cu: Dictionary = bc.our_squads()[0]

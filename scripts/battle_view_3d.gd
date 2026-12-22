@@ -611,18 +611,42 @@ func _draw_top(fs: float) -> void:
 	for sq in sim.squads:
 		if sim.active(sq):
 			_draw_banner(sq, fs)
-	for sh in sim.shots:
-		var big: bool = sh.get("big", false)
-		var a := _p3(to3(sh["a"], 1.0 if big else 1.4))
-		var b := _p3(to3(sh["b"], 0.6 if big else 1.2))
-		draw_line(a, b, Color(0.2, 0.18, 0.16, 0.9) if big else Color(1.0, 0.85, 0.4, 0.8), 3.0 if big else 1.2)
+	# дим і пил — під кулями
 	for p in _puffs:
 		var big: bool = p.get("big", false)
-		var dur := 3.0 if big else 1.6
-		var k := 1.0 - float(p["t"]) / dur
-		var c := to3(p["pos"], 1.5 + float(p["t"]) * 1.2)
-		var r := (_p3(c + Vector3((1.5 if big else 0.4) + float(p["t"]) * (2.5 if big else 1.2), 0, 0)) - _p3(c)).length()
-		draw_circle(_p3(c), clampf(r, 1.5, 90.0), Color(0.93, 0.91, 0.87, (0.65 if big else 0.5) * k))
+		var life := puff_life(p)
+		var tt := float(p["t"])
+		var k := 1.0 - tt / life
+		if p.get("dust", false):
+			var cd := to3(p["pos"], 0.3 + tt * 1.5)
+			var rd := (_p3(cd + Vector3((1.2 if big else 0.25) + tt * (3.0 if big else 1.0), 0, 0)) - _p3(cd)).length()
+			draw_circle(_p3(cd), clampf(rd, 1.0, 70.0), Color(0.62, 0.53, 0.38, (0.6 if big else 0.45) * k))
+			continue
+		# дим пострілу: росте, повільно здіймається й зносить вітром
+		var dr: Vector2 = p.get("drift", Vector2.ZERO) * tt * 0.8 + Vector2(tt * 0.6, 0)
+		var c := to3(Vector2(p["pos"]) + dr, 1.5 + tt * 0.9)
+		var r := (_p3(c + Vector3((1.6 if big else 0.5) + tt * (2.2 if big else 0.9), 0, 0)) - _p3(c)).length()
+		draw_circle(_p3(c), clampf(r, 1.5, 110.0), Color(0.93, 0.91, 0.87, (0.6 if big else 0.42) * k * k))
+	# кулі й ядра в польоті
+	for sh in sim.shots:
+		var k := shot_k(sh)
+		if sh.get("big", false):
+			var at := shot_at(sh, k)
+			var c3 := to3(at[0], at[1])
+			var sp := _p3(c3)
+			var r := clampf((_p3(c3 + Vector3(0.35, 0, 0)) - sp).length(), 1.5, 12.0)
+			draw_circle(_p3(to3(at[0], 0.05)), r * 0.9, Color(0, 0, 0, 0.25))      # тінь на землі
+			var back := shot_at(sh, k - 0.06)
+			draw_line(_p3(to3(back[0], back[1])), sp, Color(0.3, 0.27, 0.24, 0.35), r)
+			draw_circle(sp, r, Color(0.13, 0.12, 0.11))
+		else:
+			var head := shot_at(sh, k)
+			var tail := shot_at(sh, k - 0.1)
+			var tail2 := shot_at(sh, k - 0.3)
+			var h2 := _p3(to3(head[0], head[1]))
+			var t2 := _p3(to3(tail[0], tail[1]))
+			draw_line(_p3(to3(tail2[0], tail2[1])), t2, Color(1.0, 0.92, 0.7, 0.18), 1.0)
+			draw_line(t2, h2, Color(1.0, 0.95, 0.78, 0.9), 2.0)
 	_draw_weather()
 	if paused and not sim.done:
 		draw_string(get_theme_default_font(), Vector2(size.x / 2.0 - 80, 44), "ПАУЗА", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(1, 0.95, 0.8, 0.95))

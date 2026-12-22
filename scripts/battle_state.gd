@@ -32,11 +32,16 @@ static var UNIT := {
 }
 const CAV_KINDS := ["rider", "nogai"]
 ## Типи наших ватаг (обираються на розстановці; деякі — лише коли є будівлі на хуторі).
+## Сили типів (range, acc, ammo, reload, atk, def, speed, cav) — у data/battle.json; тут запасні значення.
 static var UTYPES := {
-	"kozaky": {"name": "Козаки", "short": "КОЗ", "desc": "Рушниця й шабля: 3 заряди, міцні в рукопашній."},
-	"strilci": {"name": "Стрільці", "short": "СТР", "desc": "Довгі рушниці: 5 зарядів, влучніші й далі, але слабші в шаблях."},
-	"rubaky": {"name": "Рубаки", "short": "РУБ", "desc": "Без рушниць, зате найсильніші в рукопашній і швидші."},
-	"kinnota": {"name": "Кіннота", "short": "КІН", "desc": "На конях: швидкі, страшний удар з розгону, добивають утікачів. Лише козаки й господар."},
+	"kozaky": {"name": "Козаки", "short": "КОЗ", "desc": "Рушниця й шабля: 3 заряди, міцні в рукопашній.",
+		"range": 115, "acc": 0.14, "ammo": 3, "reload": 1.0, "atk": 1.0, "def": 1.0, "speed": 14.0},
+	"strilci": {"name": "Стрільці", "short": "СТР", "desc": "Довгі рушниці: 5 зарядів, влучніші й далі, але слабші в шаблях.",
+		"range": 135, "acc": 0.19, "ammo": 5, "reload": 1.0, "atk": 0.8, "def": 0.9, "speed": 14.0},
+	"rubaky": {"name": "Рубаки", "short": "РУБ", "desc": "Без рушниць, зате найсильніші в рукопашній і швидші.",
+		"range": 0, "acc": 0.0, "ammo": 0, "reload": 1.0, "atk": 1.3, "def": 1.15, "speed": 16.0},
+	"kinnota": {"name": "Кіннота", "short": "КІН", "desc": "На конях: швидкі, страшний удар з розгону, добивають утікачів. Лише козаки й господар.",
+		"range": 0, "acc": 0.0, "ammo": 0, "reload": 1.0, "atk": 1.1, "def": 0.9, "speed": 30.0, "cav": true},
 }
 const UTYPE_ORDER := ["kozaky", "strilci", "rubaky", "kinnota"]
 static var CANNON_CREW := 12
@@ -47,7 +52,9 @@ const OUR_FACE := Vector2(0.70710678, -0.70710678)
 const LINE_DIR := Vector2(0.70710678, 0.70710678)
 const DEPLOY_BASE := Vector2(300, 600)
 static var RAIN_MISFIRE := 0.4
-static var AMMO := 3              # зарядів на бійця
+static var AMMO := 3              # зарядів на бійця (запасне; у бою — ammo типу з UTYPES)
+static var BULLET_SPEED := 420.0  # куля летить, а не влучає миттєво (одиниць поля за секунду)
+static var BALL_SPEED := 240.0    # гарматне ядро
 static var FIRE_ARC := 0.34       # cos кута поля зору стрільців (~70° в обидва боки від фронту)
 static var SQUAD_SIZE := {"hero": 40, "kozak": 40, "naimyt": 30}
 
@@ -75,6 +82,8 @@ static func load_data(d: Variant) -> Array:
 			"CANNON_SHOTS": CANNON_SHOTS = U.like(CANNON_SHOTS, f[k])
 			"RAIN_MISFIRE": RAIN_MISFIRE = U.like(RAIN_MISFIRE, f[k])
 			"AMMO": AMMO = U.like(AMMO, f[k])
+			"BULLET_SPEED": BULLET_SPEED = U.like(BULLET_SPEED, f[k])
+			"BALL_SPEED": BALL_SPEED = U.like(BALL_SPEED, f[k])
 			"FIRE_ARC": FIRE_ARC = U.like(FIRE_ARC, f[k])
 			"SQUAD_SIZE": SQUAD_SIZE = U.like(SQUAD_SIZE, f[k])
 			_: unknown.append(k)
@@ -82,7 +91,8 @@ static func load_data(d: Variant) -> Array:
 
 
 var squads: Array = []
-var shots: Array = []       # {a, b, t} — лише для малювання
+var shots: Array = []       # {a, b, t, d, big} — летять кулі й ядра (для малювання: d — час польоту, t — скільки лишилось)
+var pending: Array = []     # влучання, що станеться, коли куля чи ядро долетить
 var t := 0.0
 var done := false
 var won := false
