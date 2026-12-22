@@ -39,7 +39,7 @@
 				"acc": 0.1,
 				"morale": 65.0,
 				"reload": 1.0,
-				"rank_fire": false
+				"rank_fire": true
 			},
 			"rider": {
 				"atk": 3.4,
@@ -82,7 +82,7 @@
 				"atk": 1.0,
 				"def": 1.0,
 				"speed": 7.5,
-				"rank_fire": false
+				"rank_fire": true
 			},
 			"strilci": {
 				"name": "Стрільці",
