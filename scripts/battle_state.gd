@@ -13,17 +13,17 @@ extends RefCounted
 const FIELD := 900.0
 const SP := 5.0               # відстань між бійцями у строю
 const CONTACT := 6.0          # стрій ближче за це до ворожого — рукопашна
-static var KR := 0.022             # темп рукопашної: убитих за секунду на бійця фронту на одиницю сили
-static var RELOAD := 6.0           # секунд на перезарядку рушниці
-static var VOLLEY_CD := 18.0
+static var KR := 0.009             # темп рукопашної: убитих за секунду на бійця фронту на одиницю сили
+static var RELOAD := 12.0          # секунд на перезарядку рушниці
+static var VOLLEY_CD := 16.0
 static var LOSS_MORALE := 55.0     # скільки духу забирає втрата всієї ватаги (ділиться на бійців)
 static var FLANK_MULT := 2.0
 static var REAR_MULT := 3.0
 
 static var ENEMIES := {
-	"zaloha": {"name": "Турецька залога", "desc": "Яничари з рушницями, на крилі — татарська кіннота. Б'ють здалеку, у рукопашній тримаються міцно.", "unit": "janissary", "per": 1.45, "squad": 40, "wing": true},
-	"rozizd": {"name": "Татарський роз'їзд", "desc": "Кіннота з шаблями. Налітає з розгону й обходить з флангів.", "unit": "rider", "per": 1.0, "squad": 30},
-	"chambul": {"name": "Ногайський чамбул", "desc": "Багато легких вершників. Поодинці слабкі, разом — хмара.", "unit": "nogai", "per": 1.55, "squad": 36},
+	"zaloha": {"name": "Турецька залога", "desc": "Яничари з рушницями, на крилі — татарська кіннота. Б'ють здалеку, у рукопашній тримаються міцно.", "unit": "janissary", "per": 1.15, "squad": 40, "wing": true},
+	"rozizd": {"name": "Татарський роз'їзд", "desc": "Кіннота з шаблями. Налітає з розгону й обходить з флангів.", "unit": "rider", "per": 0.85, "squad": 30},
+	"chambul": {"name": "Ногайський чамбул", "desc": "Багато легких вершників. Поодинці слабкі, разом — хмара.", "unit": "nogai", "per": 1.3, "squad": 36},
 }
 static var UNIT := {
 	"janissary": {"atk": 3.2, "def": 1.2, "speed": 12.0, "range": 120.0, "ammo": 4, "acc": 0.10, "morale": 65.0},
@@ -35,24 +35,28 @@ const CAV_KINDS := ["rider", "nogai"]
 ## Сили типів (range, acc, ammo, reload, atk, def, speed, cav) — у data/battle.json; тут запасні значення.
 static var UTYPES := {
 	"kozaky": {"name": "Козаки", "short": "КОЗ", "desc": "Рушниця й шабля: 3 заряди, міцні в рукопашній.",
-		"range": 115, "acc": 0.14, "ammo": 3, "reload": 1.0, "atk": 1.0, "def": 1.0, "speed": 14.0},
+		"range": 115, "acc": 0.14, "ammo": 3, "reload": 1.0, "atk": 1.0, "def": 1.0, "speed": 7.5},
 	"strilci": {"name": "Стрільці", "short": "СТР", "desc": "Довгі рушниці: 5 зарядів, влучніші й далі, стріляють шеренгами по черзі, але слабші в шаблях.",
-		"range": 135, "acc": 0.19, "ammo": 5, "reload": 1.0, "atk": 0.8, "def": 0.9, "speed": 14.0, "rank_fire": true},
+		"range": 135, "acc": 0.19, "ammo": 5, "reload": 1.0, "atk": 0.8, "def": 0.9, "speed": 7.5, "rank_fire": true},
 	"rubaky": {"name": "Рубаки", "short": "РУБ", "desc": "Без рушниць, зате найсильніші в рукопашній і швидші.",
-		"range": 0, "acc": 0.0, "ammo": 0, "reload": 1.0, "atk": 1.3, "def": 1.15, "speed": 16.0},
+		"range": 0, "acc": 0.0, "ammo": 0, "reload": 1.0, "atk": 1.3, "def": 1.15, "speed": 8.5},
 	"kinnota": {"name": "Кіннота", "short": "КІН", "desc": "На конях: швидкі, страшний удар з розгону, добивають утікачів. Лише козаки й господар.",
-		"range": 0, "acc": 0.0, "ammo": 0, "reload": 1.0, "atk": 1.1, "def": 0.9, "speed": 30.0, "cav": true},
+		"range": 0, "acc": 0.0, "ammo": 0, "reload": 1.0, "atk": 1.1, "def": 0.9, "speed": 17.0, "cav": true},
 }
 const UTYPE_ORDER := ["kozaky", "strilci", "rubaky", "kinnota"]
 static var CANNON_CREW := 12
 static var CANNON_RANGE := 270.0
-static var CANNON_RELOAD := 10.0
+static var CANNON_RELOAD := 30.0
 static var CANNON_SHOTS := 12
 const OUR_FACE := Vector2(0.70710678, -0.70710678)
 const LINE_DIR := Vector2(0.70710678, 0.70710678)
 const DEPLOY_BASE := Vector2(300, 600)
 static var RAIN_MISFIRE := 0.4
 static var AMMO := 3              # зарядів на бійця (запасне; у бою — ammo типу з UTYPES)
+static var RUN_MULT := 2.2        # біг піхоти — у стільки разів швидше за ходу
+static var CAV_RUN_MULT := 1.8    # кіннота з розгону
+static var FATIGUE_RATE := 0.45   # як швидко накопичується й спадає втома (1 — швидкий аркадний темп)
+static var MORALE_RATE := 0.45    # як швидко дух падає під обстрілом і вертається
 static var BULLET_SPEED := 420.0  # куля летить, а не влучає миттєво (одиниць поля за секунду)
 static var BALL_SPEED := 240.0    # гарматне ядро
 static var FIRE_ARC := 0.34       # cos кута поля зору стрільців (~70° в обидва боки від фронту)
@@ -83,6 +87,10 @@ static func load_data(d: Variant) -> Array:
 			"RAIN_MISFIRE": RAIN_MISFIRE = U.like(RAIN_MISFIRE, f[k])
 			"AMMO": AMMO = U.like(AMMO, f[k])
 			"BULLET_SPEED": BULLET_SPEED = U.like(BULLET_SPEED, f[k])
+			"RUN_MULT": RUN_MULT = U.like(RUN_MULT, f[k])
+			"CAV_RUN_MULT": CAV_RUN_MULT = U.like(CAV_RUN_MULT, f[k])
+			"FATIGUE_RATE": FATIGUE_RATE = U.like(FATIGUE_RATE, f[k])
+			"MORALE_RATE": MORALE_RATE = U.like(MORALE_RATE, f[k])
 			"BALL_SPEED": BALL_SPEED = U.like(BALL_SPEED, f[k])
 			"FIRE_ARC": FIRE_ARC = U.like(FIRE_ARC, f[k])
 			"SQUAD_SIZE": SQUAD_SIZE = U.like(SQUAD_SIZE, f[k])
@@ -309,6 +317,11 @@ func side_hit(b: Dictionary, a: Dictionary) -> String:
 
 
 ## Втома: до 35 — нічого; далі сили, крок і удар слабшають (до ×0.65 на 100).
+## Біг: у стільки разів швидше за ходу (піхота й кіннота різні).
+func run_mult(sq: Dictionary) -> float:
+	return CAV_RUN_MULT if sq["cav"] else RUN_MULT
+
+
 func fat_mult(sq: Dictionary) -> float:
 	return 1.0 - maxf(0.0, float(sq["fatigue"]) - 35.0) / 65.0 * 0.35
 

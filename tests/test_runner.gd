@@ -712,7 +712,7 @@ func _battle_tests() -> void:
 	var s1: Dictionary = bm.our_squads()[1]
 	var c0: Vector2 = s1["center"]
 	bm.order_move(s1["id"], c0 + Vector2(0, -100))
-	for k in 40: bm.step(0.1)
+	for k in 100: bm.step(0.1)   # 20 м кроком у строю — ~15 с
 	_check(s1["center"].distance_to(c0 + Vector2(0, -100)) < c0.distance_to(c0 + Vector2(0, -100)) - 30.0, "ватага йде, куди наказали")
 	bm.order_attack(s1["id"], bm.enemy_squads()[0]["id"])
 	_check(s1["order"] == "attack" and int(s1["target"]) == int(bm.enemy_squads()[0]["id"]), "ватага отримала наказ атакувати")
@@ -823,7 +823,7 @@ func _battle_tests2() -> void:
 	_check(bd.t == 0.0, "на розстановці час стоїть")
 	_check(bd.set_type(s0["id"], "strilci") and bd.ammo(s0) == 40 * 5 and float(s0["range"]) > 130.0, "стрільці: по 5 зарядів, б'ють далі")
 	_check(bd.set_type(s0["id"], "rubaky") and not bd.has_ranged(s0) and float(s0["atk"]) > 4.0, "рубаки: без рушниць, сильніші в шаблях")
-	_check(bd.set_type(s0["id"], "kinnota") and s0["cav"] and float(s0["speed"]) > 25.0, "кіннота: на конях, швидка")
+	_check(bd.set_type(s0["id"], "kinnota") and s0["cav"] and float(s0["speed"]) > float(bd.UTYPES["kozaky"]["speed"]) * 2.0, "кіннота: на конях, удвічі швидша за піхоту")
 	var nai_sq: Dictionary = bd.our_squads()[3]
 	_check(not bd.set_type(nai_sq["id"], "kinnota"), "наймити не сідають на коней")
 	var gun: Dictionary = bd.our_squads()[4]
@@ -836,7 +836,7 @@ func _battle_tests2() -> void:
 	var bf = BS2.new(); bf.setup(koz3, "zaloha", "", false); bf.hills = []; bf.forests = []; bf.river = {}; bf.ravine = {}
 	var fs: Dictionary = bf.our_squads()[0]
 	bf.order_move(fs["id"], fs["center"] + Vector2(-150, 150)); fs["run"] = true
-	for k in 40: bf.step(0.2)
+	for k in 100: bf.step(0.2)
 	var tired: float = fs["fatigue"]
 	_check(tired > 10.0, "біг втомлює: %d" % int(tired))
 	fs["fatigue"] = 90.0

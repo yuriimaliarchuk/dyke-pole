@@ -132,11 +132,11 @@ func _move_squad(sq: Dictionary, dt: float) -> void:
 		var align := maxf(0.25, Vector2(sq["face"]).dot(dv / l))
 		var slope := (height(Vector2(sq["center"]) + dv / l * 6.0) - height(sq["center"])) / 6.0
 		var running: bool = sq["run"] and float(sq["fatigue"]) < 85.0
-		var stepv := minf(l, float(sq["speed"]) * (1.7 if running else 1.0) * align * clampf(1.0 - slope * 1.2, 0.6, 1.15) \
+		var stepv := minf(l, float(sq["speed"]) * (run_mult(sq) if running else 1.0) * align * clampf(1.0 - slope * 1.2, 0.6, 1.15) \
 			* fat_mult(sq) * terrain_speed(sq["center"]) * (0.9 if weather == "rain" else 1.0) * dt)
 		sq["center"] += dv / l * stepv
 		sq["moved"] = minf(3.0, float(sq["moved"]) + dt * 1.5)
-		sq["fatigue"] = minf(100.0, float(sq["fatigue"]) + dt * ((1.8 if sq["cav"] else 2.2) if running else 0.35) * float(sq.get("gmods", {}).get("fatigue", 1.0)))
+		sq["fatigue"] = minf(100.0, float(sq["fatigue"]) + dt * FATIGUE_RATE * ((1.8 if sq["cav"] else 2.2) if running else 0.35) * float(sq.get("gmods", {}).get("fatigue", 1.0)))
 	else:
 		if sq["order"] == "move":
 			sq["order"] = "idle"
@@ -197,7 +197,7 @@ func _men(sq: Dictionary, dt: float) -> void:
 				m["fled"] = true
 		_refresh(sq)
 		return
-	var spd := (float(sq["speed"]) * (1.7 if sq["run"] else 1.0) * 1.6 + 6.0) * fat_mult(sq) * terrain_speed(sq["center"])
+	var spd := (float(sq["speed"]) * (run_mult(sq) if sq["run"] else 1.0) * 1.6 + 6.0) * fat_mult(sq) * terrain_speed(sq["center"])
 	var n := lm.size()
 	var ce := cols_eff(sq, n)
 	for i in n:
@@ -216,7 +216,7 @@ func _men(sq: Dictionary, dt: float) -> void:
 	sq["leader"] = sq["center"] - Vector2(sq["face"]) * (ranks(sq, n) / 2.0 + 1.5) * float(sq["sp"])
 
 
-func run_auto(max_t := 460.0) -> void:
+func run_auto(max_t := 1500.0) -> void:
 	begin()
 	auto_ours = true
 	while not done and t < max_t:

@@ -74,7 +74,7 @@ func _melee(att: Dictionary, vict: Dictionary, dt: float) -> void:
 		mult *= 0.8                                            # кіннота в тисняві слабша, ніж з розгону
 	mult *= height_bonus(att["center"], vict["center"])     # згори вниз б'ють сильніше
 	mult *= fat_mult(att)
-	att["fatigue"] = minf(100.0, float(att["fatigue"]) + dt * 0.9 * float(att.get("gmods", {}).get("fatigue", 1.0)))
+	att["fatigue"] = minf(100.0, float(att["fatigue"]) + dt * FATIGUE_RATE * 0.9 * float(att.get("gmods", {}).get("fatigue", 1.0)))
 	var df := float(vict["def"]) * (1.3 if vict["hold_bonus"] else 1.0)
 	if in_forest(vict["center"]):
 		df *= 1.2
@@ -258,14 +258,14 @@ func _morale(sq: Dictionary, dt: float) -> void:
 		return
 	var mo := float(sq["morale"])
 	match int(sq["flanked"]):
-		1: mo -= 1.5 * dt
-		2: mo -= 3.5 * dt
+		1: mo -= 1.5 * MORALE_RATE * dt
+		2: mo -= 3.5 * MORALE_RATE * dt
 	if not sq["engaged"] and float(sq["shot_at"]) <= 0.0:
-		mo = minf(float(sq["morale0"]), mo + 0.6 * dt)
+		mo = minf(float(sq["morale0"]), mo + 0.6 * MORALE_RATE * dt)
 	if not sq["engaged"] and float(sq["moved"]) < 0.3:
-		sq["fatigue"] = maxf(0.0, float(sq["fatigue"]) - 1.3 * dt)
+		sq["fatigue"] = maxf(0.0, float(sq["fatigue"]) - 1.3 * FATIGUE_RATE * dt)
 	if float(sq["fatigue"]) >= 75.0:
-		mo -= 0.4 * dt
+		mo -= 0.4 * MORALE_RATE * dt
 	sq["morale"] = mo
 	var left := live_men(sq).size()
 	if mo <= 0.0 or left < int(sq["n0"]) * 0.2:
