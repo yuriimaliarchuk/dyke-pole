@@ -164,6 +164,7 @@ func _rank_fire(sq: Dictionary, tg: Dictionary, dt: float) -> void:
 			continue
 		for m in men:
 			_fire(sq, m, tg, 1.0)
+			m["kneel"] = RELOAD * float(sq.get("reload", 1.0)) * 0.85   # присідає заряджати, задні стріляють понад головами
 		break
 	sq["rank_turn"] = (int(sq["rank_turn"]) + 1) % rk
 	sq["rank_cd"] = RELOAD * float(sq.get("reload", 1.0)) / float(rk) * randf_range(0.9, 1.1)

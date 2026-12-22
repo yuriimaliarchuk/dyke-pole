@@ -138,7 +138,8 @@ func _squad(side: int, name: String, kind: String, center: Vector2, face: Vector
 	squads.append(sq)
 	for i in n:
 		sq["men"].append({"pos": center, "down": false, "fled": false, "ph": randf() * TAU, "flash": 0.0,
-			"ammo": 0, "fire_cd": randf() * 2.0, "moving": false})
+			"ammo": 0, "fire_cd": randf() * 2.0, "moving": false,
+			"vel": Vector2.ZERO, "pace": randf_range(0.88, 1.12), "kneel": 0.0})   # pace — свій крок: хто швидший, хто повільніший
 	_refresh(sq)
 	_place(sq)
 	return sq
@@ -150,9 +151,56 @@ func live_men(sq: Dictionary) -> Array:
 	return sq["lm"]
 
 
-## Перелічити живих (після смертей і втеч).
+## Перелічити живих (після смертей і втеч) і розставити їх по місцях:
+## кожен іде до найближчого вільного місця, а не до «свого номера» — тоді, коли хтось падає,
+## на його місце крокує той, хто стоїть позаду, а не зсувається вся шеренга.
 func _refresh(sq: Dictionary) -> void:
 	sq["lm"] = sq["men"].filter(func(m): return not m["down"] and not m["fled"])
+	if sq.get("_placed", false) and not sq["routed"]:
+		_assign_slots(sq)
+
+
+## Місця строю → найближчі бійці. Спершу передня шеренга (від центру до країв), потім задні.
+## Відстань убік рахуємо дорожчою, ніж уперед: на місце полеглого краще стати задньому, ніж сусіду збоку.
+func _assign_slots(sq: Dictionary) -> void:
+	var lm: Array = sq["lm"]
+	var n := lm.size()
+	if n < 2:
+		return
+	var right := right_of(sq)
+	var face: Vector2 = sq["face"]
+	var ce := cols_eff(sq, n)
+	var order: Array = []
+	for i in n:
+		order.append(i)
+	order.sort_custom(func(a, b):
+		var ra: int = a / ce
+		var rb: int = b / ce
+		if ra != rb:
+			return ra < rb
+		return absf((a % ce) - (ce - 1) / 2.0) < absf((b % ce) - (ce - 1) / 2.0))
+	var free := lm.duplicate()
+	var out: Array = []
+	out.resize(n)
+	for i in order:
+		var goal := slot(sq, i, n)
+		var best := 0
+		var bd := INF
+		for j in free.size():
+			var d: Vector2 = free[j]["pos"] - goal
+			var du := d.dot(right) * 1.6
+			var dv := d.dot(face)
+			var cost := du * du + dv * dv
+			if cost < bd:
+				bd = cost
+				best = j
+		out[i] = free[best]
+		free.remove_at(best)
+	sq["lm"] = out
+	# порядок у men — той самий (живі за місцями, потім полеглі), щоб наступний _refresh його зберіг
+	var rest: Array = sq["men"].filter(func(m): return m["down"] or m["fled"])
+	sq["men"] = out + rest
+	sq["_assign_face"] = face
 
 
 func cols_eff(sq: Dictionary, n := -1) -> int:
@@ -186,6 +234,9 @@ func _place(sq: Dictionary) -> void:
 	var lm := live_men(sq)
 	for i in lm.size():
 		lm[i]["pos"] = slot(sq, i, lm.size())
+		lm[i]["vel"] = Vector2.ZERO
+	sq["_placed"] = true
+	sq["_assign_face"] = sq["face"]
 	sq["leader"] = sq["center"] - Vector2(sq["face"]) * (ranks(sq) / 2.0 + 1.5) * float(sq["sp"])
 
 

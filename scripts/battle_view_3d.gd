@@ -134,7 +134,7 @@ func _build_world() -> void:
 	_dead_mm.instance_count = sim.total(0) + sim.total(1)
 	_dead_mm.visible_instance_count = 0
 	_dead_done = 0
-	_units_mm = _mm_sprite(ATLAS, Vector2(4.0, 3.0), Vector2(1.1, 1.95), true, 1.0)
+	_units_mm = _mm_sprite(ATLAS, Vector2(6.0, 3.0), Vector2(1.1, 1.95), true, 1.0)
 	root.add_child(_mm_node(_units_mm))
 	_riders_mm = _mm_sprite(RIDERS, Vector2(4.0, 3.0), Vector2(2.5, 2.5), true, 1.0)
 	root.add_child(_mm_node(_riders_mm))
@@ -533,6 +533,10 @@ func _sync_units() -> void:
 			frame = 3
 		elif m.get("moving", false) or sq["routed"]:
 			frame = 1 + (int(ph / PI) % 2)
+		elif float(m.get("kneel", 0.0)) > 0.0:
+			frame = 4          # присів, заряджає
+		elif float(m["flash"]) > 0.0:
+			frame = 5          # щойно вистрілив — рушниця при плечі
 		var f: Vector2 = sq["face"]
 		if sq["routed"]:
 			f = -f

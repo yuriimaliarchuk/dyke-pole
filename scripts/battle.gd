@@ -198,21 +198,34 @@ func _men(sq: Dictionary, dt: float) -> void:
 		_refresh(sq)
 		return
 	var spd := (float(sq["speed"]) * (run_mult(sq) if sq["run"] else 1.0) * 1.6 + 6.0) * fat_mult(sq) * terrain_speed(sq["center"])
+	# стрій розвернувся помітно — бійці заново шукають найближчі місця (повертаються на місці, а не обходять одне одного)
+	if Vector2(sq.get("_assign_face", sq["face"])).dot(sq["face"]) < 0.8:
+		_assign_slots(sq)
+		lm = live_men(sq)
 	var n := lm.size()
 	var ce := cols_eff(sq, n)
+	var marching: bool = sq["order"] in ["move", "attack"]
 	for i in n:
 		var m: Dictionary = lm[i]
 		var goal := slot(sq, i, n)
 		if sq["engaged"] and i < ce:
 			goal += Vector2(sq["face"]) * (1.2 + sin(float(m["ph"]) * 0.7) * 1.0)    # передні рубаються
 			m["ph"] = float(m["ph"]) + dt * 6.0
+		# присів після пострілу шеренгою — заряджає; встає, коли рушають чи б'ються
+		if float(m.get("kneel", 0.0)) > 0.0:
+			m["kneel"] = 0.0 if (marching or sq["engaged"]) else float(m["kneel"]) - dt
 		var dv: Vector2 = goal - m["pos"]
 		var l := dv.length()
-		m["moving"] = l > 0.8
-		if l > 0.2:
-			m["pos"] += dv / l * minf(l, spd * dt)
-			if l > 0.8:
-				m["ph"] = float(m["ph"]) + dt * 9.0
+		# кожен іде своїм кроком, розганяється й гальмує біля місця (без ривків)
+		var vmax := spd * float(m.get("pace", 1.0))
+		var want := dv / l * minf(vmax, l * 2.2) if l > 0.05 else Vector2.ZERO
+		var v: Vector2 = m.get("vel", Vector2.ZERO)
+		v = v.lerp(want, clampf(dt * 5.0, 0.0, 1.0))
+		m["vel"] = v
+		m["pos"] += v * dt
+		m["moving"] = v.length() > 1.2
+		if m["moving"]:
+			m["ph"] = float(m["ph"]) + dt * 9.0 * clampf(v.length() / maxf(1.0, vmax), 0.5, 1.4)
 	sq["leader"] = sq["center"] - Vector2(sq["face"]) * (ranks(sq, n) / 2.0 + 1.5) * float(sq["sp"])
 
 

@@ -239,7 +239,9 @@ func _draw_man(sq: Dictionary, m: Dictionary, fs: float) -> void:
 	draw_set_transform(f, 0.0, Vector2(fs, fs))
 	draw_set_transform(f, 0.0, Vector2(fs, fs * 0.4))
 	draw_circle(Vector2.ZERO, 3.4, Color(0.2, 0.13, 0.06, 0.28))
-	draw_set_transform(f, 0.0, Vector2(fs, fs))
+	# присів заряджати після пострілу шеренгою — нижчий силует
+	var ky := 0.68 if float(m.get("kneel", 0.0)) > 0.0 and not m.get("moving", false) else 1.0
+	draw_set_transform(f, 0.0, Vector2(fs, fs * ky))
 	var o := Vector2.ZERO
 	if sq["kind"] == "janissary":
 		draw_line(o + Vector2(0, -4), o + Vector2(-1 + sw * 0.6, 0), INK, 1.2)

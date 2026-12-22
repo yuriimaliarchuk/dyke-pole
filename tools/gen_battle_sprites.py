@@ -1,7 +1,7 @@
 """Спрайти для 3D-бою (як у першому Shogun: пласкі фігури, повернуті до камери).
 
-assets/battle/units.png   — атлас 4×3 кадрів 64×112: рядки — козак, наймит, яничар;
-                            кадри — стоїть, крок 1, крок 2, удар. Одяг пофарбований «ключем»
+assets/battle/units.png   — атлас 6×3 кадрів 64×112: рядки — козак, наймит, яничар;
+                            кадри — стоїть, крок 1, крок 2, удар, присів і заряджає, цілиться. Одяг пофарбований «ключем»
                             (пурпур (v,0,v)) — шейдер замінює його кольором ватаги.
 assets/battle/corpses.png — 3 полеглі (по рядку), 112×64 кожен.
 assets/battle/tuft.png    — пучок трави, assets/battle/blob.png — тінь під ногами.
@@ -78,6 +78,45 @@ def legs(c, frame, trousers, boots, wide=True):
         poly(c, [(f[0] - 4, f[1] - 10), (f[0] + 3, f[1] - 10), (f[0] + 8, f[1]), (f[0] - 5, f[1])], boots)
 
 
+KNEEL, AIM = 4, 5
+KNEEL_DROP = 24      # на скільки опускається тулуб, коли боєць присідає
+
+
+def kneel_legs(c, trousers, boots):
+    # права нога — коліно на землі, ліва — зігнута вперед
+    hip = (32, 74 + KNEEL_DROP)
+    poly(c, [(hip[0] - 7, hip[1] - 3), (hip[0] + 2, hip[1] - 3), (20, 104), (12, 108), (8, 103)], trousers)
+    poly(c, [(8, 101), (14, 100), (13, 109), (3, 109)], boots)
+    poly(c, [(hip[0] - 2, hip[1] - 3), (hip[0] + 8, hip[1] - 3), (46, 96), (46, 106), (38, 106), (38, 98)], trousers)
+    poly(c, [(37, 99), (46, 99), (50, 109), (36, 109)], boots)
+
+
+def musket_upright(c):
+    # рушниця стоїть прикладом на землі, боєць забиває шомпол
+    line(c, (44, 109), (46, 52), (0.33, 0.22, 0.12), 3.2)
+    line(c, (46, 56), (47, 44), (0.45, 0.45, 0.48), 2.0)
+    line(c, (49, 40), (49, 60), (0.7, 0.7, 0.72), 1.0)
+
+
+def musket_aim(c):
+    # рушниця при плечі, дуло вперед і трохи вгору
+    line(c, (30, 50), (58, 38), (0.33, 0.22, 0.12), 3.4)
+    line(c, (54, 40), (63, 36), (0.45, 0.45, 0.48), 2.0)
+
+
+def arms_alt(c, arms, k):
+    """Руки для нових поз. Повертає True, якщо намалював."""
+    if arms == "aim":
+        line(c, (38, 44), (44, 46), key(k), 5)
+        line(c, (26, 44), (36, 48), key(k), 5)
+        return True
+    if arms == "reload":
+        line(c, (38, 44), (44, 38), key(k), 5)
+        line(c, (26, 44), (40, 50), key(k), 5)
+        return True
+    return False
+
+
 def musket_shoulder(c):
     line(c, (22, 76), (48, 18), (0.33, 0.22, 0.12), 3.2)
     line(c, (44, 26), (50, 12), (0.45, 0.45, 0.48), 2.0)
@@ -89,15 +128,33 @@ def sabre_up(c, x, y):
 
 
 def kozak(c, frame):
-    legs(c, frame, rgb("#33407a"), rgb("#7a3a1e"))
+    if frame == KNEEL:
+        kneel_legs(c, rgb("#33407a"), rgb("#7a3a1e"))
+        c.save()
+        c.translate(0, KNEEL_DROP)
+        kozak_upper(c, 0, "reload")
+        c.restore()
+        musket_upright(c)
+        return
+    legs(c, 0 if frame == AIM else frame, rgb("#33407a"), rgb("#7a3a1e"))
+    if frame == AIM:
+        kozak_upper(c, 0, "aim")
+        musket_aim(c)
+        return
     if frame != 3:
         musket_shoulder(c)
+    kozak_upper(c, frame)
+
+
+def kozak_upper(c, frame, arms=""):
     # жупан (ключ), трохи розкльошений
     poly(c, [(24, 38), (40, 38), (45, 80), (19, 80)], key(0.8))
     line(c, (32, 40), (32, 78), key(0.55), 1.4)
     poly(c, [(21, 56), (43, 56), (43, 61), (21, 61)], rgb("#b02a2a"), w=1.0)
     # руки
-    if frame == 3:
+    if arms_alt(c, arms, 0.7):
+        pass
+    elif frame == 3:
         line(c, (38, 44), (48, 34), key(0.7), 5)
         sabre_up(c, 48, 33)
         line(c, (26, 44), (22, 60), key(0.7), 5)
@@ -117,17 +174,36 @@ def kozak(c, frame):
 
 
 def naimyt(c, frame):
-    legs(c, frame, rgb("#a8a090"), rgb("#5a4028"), wide=False)
+    if frame == KNEEL:
+        kneel_legs(c, rgb("#a8a090"), rgb("#5a4028"))
+        c.save()
+        c.translate(0, KNEEL_DROP)
+        naimyt_upper(c, 0, "reload")
+        c.restore()
+        musket_upright(c)
+        return
+    legs(c, 0 if frame == AIM else frame, rgb("#a8a090"), rgb("#5a4028"), wide=False)
+    if frame == AIM:
+        naimyt_upper(c, 0, "aim")
+        musket_aim(c)
+        return
     if frame != 3:
         musket_shoulder(c)
+    naimyt_upper(c, frame)
+
+
+def naimyt_upper(c, frame, arms=""):
     poly(c, [(24, 38), (40, 38), (43, 72), (21, 72)], key(0.9))
     poly(c, [(21, 64), (43, 64), (43, 68), (21, 68)], rgb("#6a5a3a"), w=1.0)
-    if frame == 3:
+    if arms_alt(c, arms, 0.8):
+        pass
+    elif frame == 3:
         line(c, (38, 44), (48, 34), key(0.8), 5)
         sabre_up(c, 48, 33)
+        line(c, (26, 44), (24, 62), key(0.8), 5)
     else:
         line(c, (38, 44), (40, 62), key(0.8), 5)
-    line(c, (26, 44), (24, 62), key(0.8), 5)
+        line(c, (26, 44), (24, 62), key(0.8), 5)
     circle(c, 33, 28, 8.5, SKIN)
     # бриль
     poly(c, [(19, 23), (47, 23), (44, 20), (22, 20)], rgb("#d9b86a"), w=1.2)
@@ -136,19 +212,38 @@ def naimyt(c, frame):
 
 
 def janissary(c, frame):
-    legs(c, frame, rgb("#6a2a2a"), rgb("#c8a040"), wide=False)
+    if frame == KNEEL:
+        kneel_legs(c, rgb("#6a2a2a"), rgb("#c8a040"))
+        c.save()
+        c.translate(0, KNEEL_DROP)
+        janissary_upper(c, 0, "reload")
+        c.restore()
+        musket_upright(c)
+        return
+    legs(c, 0 if frame == AIM else frame, rgb("#6a2a2a"), rgb("#c8a040"), wide=False)
+    if frame == AIM:
+        janissary_upper(c, 0, "aim")
+        musket_aim(c)
+        return
     if frame != 3:
         musket_shoulder(c)
+    janissary_upper(c, frame)
+
+
+def janissary_upper(c, frame, arms=""):
     # довгий каптан (ключ)
     poly(c, [(24, 38), (40, 38), (46, 96), (18, 96)], key(0.8))
     line(c, (32, 40), (32, 94), key(0.55), 1.4)
     poly(c, [(22, 56), (42, 56), (42, 61), (22, 61)], rgb("#d4a017"), w=1.0)
-    if frame == 3:
+    if arms_alt(c, arms, 0.7):
+        pass
+    elif frame == 3:
         line(c, (38, 44), (48, 34), key(0.7), 5)
         sabre_up(c, 48, 33)
+        line(c, (26, 44), (24, 62), key(0.7), 5)
     else:
         line(c, (38, 44), (40, 62), key(0.7), 5)
-    line(c, (26, 44), (24, 62), key(0.7), 5)
+        line(c, (26, 44), (24, 62), key(0.7), 5)
     circle(c, 33, 29, 8.0, rgb("#d6ab84"))
     line(c, (36, 32), (42, 36), (0.2, 0.14, 0.08), 2.0)
     # високий білий берк, що звисає назад
@@ -160,9 +255,9 @@ DRAW = [kozak, naimyt, janissary]
 
 
 def units():
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, FW * 4, FH * 3)
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, FW * 6, FH * 3)
     for row, fn in enumerate(DRAW):
-        for f in range(4):
+        for f in range(6):
             c = cairo.Context(surf)
             c.translate(f * FW, row * FH)
             c.rectangle(0, 0, FW, FH)

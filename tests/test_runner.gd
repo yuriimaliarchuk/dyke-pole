@@ -804,6 +804,7 @@ func _dev_tests() -> void:
 	_save_tests()
 	_gear_tests()
 	_rank_fire_tests()
+	_formation_tests()
 	_run_mode_tests()
 	var tb = G.dev.dev_battle("zaloha", "")
 	var n_before := G.people.size()
@@ -1074,9 +1075,57 @@ func _rank_fire_tests() -> void:
 		for m in b.live_men(us).slice(ce):
 			if int(m["ammo"]) < int(b.UTYPES[ut]["ammo"]):
 				fired_back = true
-		res[ut] = [shots, fired_back, front.all(func(m): return true)]
+		var kneel: int = b.live_men(us).filter(func(m): return float(m.get("kneel", 0.0)) > 0.0).size()
+		res[ut] = [shots, fired_back, kneel]
 	_check(not res["kozaky"][1], "козаки стріляють лише першою шеренгою")
 	_check(res["strilci"][1] and res["strilci"][0] > res["kozaky"][0] * 2, "стрільці — шеренгами по черзі: %d пострілів за 10 с проти %d" % [res["strilci"][0], res["kozaky"][0]])
+	_check(res["strilci"][2] > 0 and res["kozaky"][2] == 0, "стрільці присідають заряджати (%d), козаки — ні" % res["strilci"][2])
+
+
+## Перебудова строю: при розвороті кругом бійці не перебігають з краю на край,
+## а займають найближчі місця; рушають плавно, а не стрибком на повну швидкість.
+func _formation_tests() -> void:
+	var BS = load("res://scripts/battle.gd")
+	seed(3)
+	var b = BS.new()
+	b.setup([{"kind": "kozak", "traits": [], "id": 0, "name": "А"}], "zaloha", "", false, 1, {"weather": "clear"})
+	b.begin()
+	var us: Dictionary = b.our_squads()[0]
+	for m in b.live_men(us):
+		m["_t0"] = Vector2(m["pos"])
+	us["face"] = -Vector2(us["face"])
+	us["order"] = "hold"
+	b._men(us, 0.05)
+	var v0 := 0.0
+	for m in b.live_men(us):
+		v0 = maxf(v0, Vector2(m["vel"]).length())
+	for i in 100:
+		b._men(us, 0.05)
+	var far := 0.0
+	for m in b.live_men(us):
+		far = maxf(far, (Vector2(m["pos"]) - Vector2(m["_t0"])).length())
+	_check(far < b.SP * 2.5, "розворот кругом: ніхто не перебігає через стрій (макс. %.0f)" % far)
+	_check(v0 < 8.0, "бійці рушають плавно (перший крок %.1f)" % v0)
+	# хтось упав у передній шеренці — на його місце стає задній, а не зсувається вся шеренга
+	var ce: int = b.cols_eff(us)
+	var lm: Array = b.live_men(us)
+	var gap: Vector2 = b.slot(us, ce / 2, lm.size())
+	var victim: Dictionary = lm[ce / 2]
+	victim["down"] = true
+	for m in lm:
+		m["_t0"] = Vector2(m["pos"])
+	b._refresh(us)
+	var moved := 0
+	for i in 60:
+		b._men(us, 0.05)
+	for m in b.live_men(us):
+		if (Vector2(m["pos"]) - Vector2(m["_t0"])).length() > b.SP * 0.6:
+			moved += 1
+	var filled := false
+	for m in b.live_men(us):
+		if (Vector2(m["pos"]) - gap).length() < b.SP * 0.5:
+			filled = true
+	_check(filled and moved <= b.live_men(us).size() / 2, "місце полеглого займає сусід ззаду (зрушили %d з %d)" % [moved, b.live_men(us).size()])
 
 
 ## Режим бігу (R): ватага бігає на всі накази, доки не вимкнути; без нього — кроком.
